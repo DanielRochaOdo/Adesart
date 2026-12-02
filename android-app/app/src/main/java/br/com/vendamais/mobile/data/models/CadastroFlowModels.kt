@@ -129,7 +129,6 @@ data class CheckCpfExistenteResponse(
 data class ErpAssociadoSummary(
     @Serializable(with = FlexibleNullableIntSerializer::class)
     val empresa: Int? = null,
-    @Serializable(with = FlexibleNullableIntSerializer::class)
     val codigo: Int? = null,
     @SerialName("nomeFantasiaDaEmpresa")
     val nomeFantasiaDaEmpresa: String? = null,
