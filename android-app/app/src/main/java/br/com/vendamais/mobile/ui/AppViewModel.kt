@@ -4102,13 +4102,12 @@ class AppViewModel(
         }
 
         _uiState.update { current ->
-            val selected = current.selectedCadastro
-            val selectedStillExists = selected == null || cadastrosAtualizados.any { it.id == selected.id }
+            // This list can be a stale snapshot from a sync that started before a new
+            // draft was created. A background refresh must never dismiss the editor.
             current.copy(
                 cadastros = cadastrosAtualizados,
                 cadastrosLoaded = true,
                 cadastroStats = statsAtualizadas ?: current.cadastroStats,
-                selectedCadastro = if (selectedStillExists) selected else null,
             )
         }
     }
