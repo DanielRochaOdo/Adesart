@@ -75,6 +75,8 @@ import br.com.vendamais.mobile.data.remote.SupabaseRepository
 import br.com.vendamais.mobile.data.remote.UploadedTempFile
 import br.com.vendamais.mobile.util.ErpFileCompressor
 import br.com.vendamais.mobile.data.remote.createAndroidHttpClient
+import br.com.vendamais.mobile.data.remote.androidDiagnosticDns
+import br.com.vendamais.mobile.data.remote.logAndroidNetworkFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -4253,7 +4255,11 @@ class AppViewModel(
                 explicitNulls = false
                 coerceInputValues = true
             }
-            val client = createAndroidHttpClient(json)
+            val client = createAndroidHttpClient(
+                json,
+                dns = androidDiagnosticDns(appContext),
+                reportTransportFailure = ::logAndroidNetworkFailure,
+            )
             val sessionStore = SessionStore(appContext)
             val authService = SupabaseAuthService(client = client, json = json)
             val repository = SupabaseRepository(client = client, json = json)

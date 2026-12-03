@@ -59,7 +59,7 @@ internal suspend inline fun <reified T> HttpClient.safeGet(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Get, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Get, url, startedAt)
     }
 }
 
@@ -91,7 +91,7 @@ internal suspend inline fun <reified T> HttpClient.safePost(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Post, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Post, url, startedAt)
     }
 }
 
@@ -120,7 +120,7 @@ internal suspend inline fun <reified T> HttpClient.safePatch(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Patch, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Patch, url, startedAt)
     }
 }
 
@@ -137,7 +137,7 @@ internal suspend inline fun <reified T> HttpClient.safeDelete(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Delete, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Delete, url, startedAt)
     }
 }
 
@@ -153,7 +153,7 @@ internal suspend fun HttpClient.safeDeleteNoContent(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Delete, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Delete, url, startedAt)
     }
 }
 
@@ -175,7 +175,7 @@ internal suspend fun HttpClient.safePutBytes(
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
     } catch (exception: Exception) {
-        throw exception.withTransportContext(HttpMethod.Put, url, startedAt)
+        throw reportTransportException(exception, HttpMethod.Put, url, startedAt)
     }
 }
 

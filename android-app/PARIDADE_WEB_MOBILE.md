@@ -106,6 +106,10 @@ consomem os mesmos campos de confirmação e os mesmos casos de teste. Não houv
 alteração de migrations, Edge Functions, host iOS ou gateway shared; esse gateway
 não participa do envio nativo atual.
 
+A coleta de contexto do resolvedor Android e o roteiro ADB estão documentados
+em [Diagnóstico de transporte Android](../docs/DIAGNOSTICO_REDE_ANDROID.md).
+Essa instrumentação não altera a decisão de negócio nem o DNS do sistema.
+
 Referências de implementação do transporte:
 - [Ktor 2.3.12 / OkHttpEngine](https://github.com/ktorio/ktor/blob/2.3.12/ktor-client/ktor-client-okhttp/jvm/src/io/ktor/client/engine/okhttp/OkHttpEngine.kt)
 - [OkHttp 4.12.0 / timeouts padrão](https://github.com/square/okhttp/blob/parent-4.12.0/okhttp/src/main/kotlin/okhttp3/OkHttpClient.kt)

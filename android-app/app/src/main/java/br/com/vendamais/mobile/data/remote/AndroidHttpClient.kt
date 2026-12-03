@@ -11,6 +11,7 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okhttp3.Dns
 
 internal object HttpTimeouts {
     const val CONNECT_MS = 15_000L
@@ -20,9 +21,14 @@ internal object HttpTimeouts {
     const val ERP_MS = 180_000L
 }
 
-internal fun createAndroidHttpClient(json: Json): HttpClient = HttpClient(OkHttp) {
+internal fun createAndroidHttpClient(
+    json: Json,
+    dns: Dns = Dns.SYSTEM,
+    reportTransportFailure: ((SupabaseTransportException) -> Unit)? = null,
+): HttpClient = HttpClient(OkHttp) {
     engine {
         config {
+            dns(dns)
             // Nenhuma escrita pode ser repetida implicitamente pelo transporte.
             retryOnConnectionFailure(false)
         }
@@ -38,6 +44,8 @@ internal fun createAndroidHttpClient(json: Json): HttpClient = HttpClient(OkHttp
         header("X-VendaMais-Version-Name", BuildConfig.VERSION_NAME)
     }
     install(ContentNegotiation) { json(json) }
+}.also { client ->
+    if (reportTransportFailure != null) client.attributes.put(transportFailureReporter, reportTransportFailure)
 }
 
 internal fun HttpRequestBuilder.awaitErpCompletion() {

@@ -1,8 +1,10 @@
 package br.com.vendamais.mobile.data.remote
 
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.HttpClient
 import io.ktor.http.HttpMethod
 import io.ktor.http.Url
+import io.ktor.util.AttributeKey
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -11,6 +13,19 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 
 internal enum class TransportFailure { DNS, TIMEOUT, CONNECTION }
+
+internal val transportFailureReporter =
+    AttributeKey<(SupabaseTransportException) -> Unit>("VendaMaisTransportFailureReporter")
+
+internal fun HttpClient.reportTransportException(exception: Exception, method: HttpMethod, url: String, startedAt: Long): Exception {
+    val failure = exception.withTransportContext(method, url, startedAt)
+    // Apenas DNS: o logger Android omite a stack desta categoria. As demais
+    // falhas continuam sendo registradas pelas etapas do fluxo.
+    if (failure is SupabaseTransportException && failure.kind == TransportFailure.DNS) {
+        attributes.getOrNull(transportFailureReporter)?.invoke(failure)
+    }
+    return failure
+}
 
 /** Falha de transporte nao equivale a rejeicao da operacao pelo backend. */
 internal class SupabaseTransportException(
@@ -56,7 +71,8 @@ internal fun Exception.withTransportContext(method: HttpMethod, url: String, sta
         host = parsedUrl.host,
         endpoint = parsedUrl.encodedPath,
         elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000,
-        diagnosticId = UUID.randomUUID().toString(),
+        diagnosticId = causes.filterIsInstance<DnsResolutionException>().firstOrNull()?.diagnosticId
+            ?: UUID.randomUUID().toString(),
         cause = this,
     )
 }
