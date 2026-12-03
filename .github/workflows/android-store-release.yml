@@ -83,7 +83,7 @@ jobs:
           releaseKeyPassword=${ANDROID_KEY_PASSWORD}
           EOF
 
-      - name: Build signed APK and AAB
+      - name: Validate ERP completion and build signed APK and AAB
         working-directory: android-app
         shell: bash
         env:
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :app:renameReleaseApk :app:renameReleaseBundle
+          ./gradlew --no-daemon :app:testStandardDebugUnitTest :app:renameReleaseApk :app:renameReleaseBundle
 
           test -f "app/build/outputs/release-artifacts/vendamais-mobile-v${VENDA_VERSION_NAME}.apk"
           test -f "app/build/outputs/release-artifacts/vendamais-mobile-v${VENDA_VERSION_NAME}.aab"
