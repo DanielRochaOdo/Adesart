@@ -1,0 +1,32 @@
+name: Validate Cadastro Pagination
+
+on:
+  push:
+    paths:
+      - 'supabase/migrations/**'
+      - 'contracts/business-rules/cadastro-pagination*'
+      - 'src/hooks/useCadastroPage.ts'
+      - 'src/components/cadastro/Cadastros*.tsx'
+      - 'package*.json'
+      - '.github/workflows/validate-cadastro-pagination.yml'
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'contracts/business-rules/cadastro-pagination*'
+      - 'src/hooks/useCadastroPage.ts'
+      - 'src/components/cadastro/Cadastros*.tsx'
+      - 'package*.json'
+      - '.github/workflows/validate-cadastro-pagination.yml'
+
+jobs:
+  sql-contract-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:cadastro-pagination
+      - run: npm run build

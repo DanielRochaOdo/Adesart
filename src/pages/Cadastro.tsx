@@ -10,7 +10,7 @@ import { LinkCadastroCard } from '../components/cadastro/LinkCadastroCard';
 import { LinksGeradosList } from '../components/cadastro/LinksGeradosList';
 import { LinkPendenciasList } from '../components/cadastro/LinkPendenciasList';
 import { useCadastros, Cadastro as CadastroType } from '../hooks/useCadastros';
-import { Plus, FileText, Loader2, CheckCircle, UserPlus, Link as LinkIcon, ClipboardList } from 'lucide-react';
+import { Plus, FileText, CheckCircle, UserPlus, Link as LinkIcon, ClipboardList } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 
@@ -22,10 +22,10 @@ interface CadastroPageState {
 
 export function Cadastro() {
   const pageStateHydratedRef = useRef(false);
-  console.log('[Cadastro] 🔄 Componente renderizado');
 
   const { profile } = useAuth();
-  const { cadastros, stats, loading, error, loadCadastros, refresh } = useCadastros();
+  const { stats, loadingStats, statsError, refresh } = useCadastros();
+  const [listRevision, setListRevision] = useState(0);
   const [activeTab, setActiveTab] = useState<'novo' | 'link' | 'dependente' | 'incompletos' | 'completos' | 'link_pendencias'>('novo');
   const [selectedCadastro, setSelectedCadastro] = useState<CadastroType | null>(null);
   const [showInclusaoDependente, setShowInclusaoDependente] = useState(false);
@@ -34,9 +34,6 @@ export function Cadastro() {
   const [linkPendenciasCount, setLinkPendenciasCount] = useState(0);
   const [selectedCadastroReturnTab, setSelectedCadastroReturnTab] = useState<'incompletos' | 'link_pendencias'>('incompletos');
 
-  console.log('[Cadastro] 📊 Stats:', stats);
-  console.log('[Cadastro] 📋 Cadastros length:', cadastros.length);
-  console.log('[Cadastro] ⏳ Loading:', loading);
 
   useEffect(() => {
     if (!profile?.id || pageStateHydratedRef.current) return;
@@ -89,19 +86,6 @@ export function Cadastro() {
     localStorage.setItem(storageKey, JSON.stringify(pageState));
   }, [profile?.id, activeTab, selectedCadastro?.id, showInclusaoDependente]);
 
-  useEffect(() => {
-    if (!pageStateHydratedRef.current) return;
-
-    const listStatus = activeTab === 'incompletos'
-      ? 'pendentes'
-      : activeTab === 'completos'
-        ? 'enviados'
-        : null;
-
-    if (listStatus) {
-      void loadCadastros(listStatus);
-    }
-  }, [activeTab, loadCadastros]);
 
   useEffect(() => {
     if (!profile?.id) return;
@@ -133,6 +117,7 @@ export function Cadastro() {
 
   const handleNewCadastroSuccess = async (cadastro: CadastroType, isBlocked: boolean = false) => {
     await refresh();
+    setListRevision(value => value + 1);
 
     if (!isBlocked) {
       setSelectedCadastro(cadastro);
@@ -142,17 +127,9 @@ export function Cadastro() {
   };
 
   const handleTabChange = (tab: 'novo' | 'link' | 'dependente' | 'incompletos' | 'completos' | 'link_pendencias') => {
-    console.log('[Cadastro] 🔄 handleTabChange para tab:', tab);
-    console.log('[Cadastro] 📋 Cadastros length atual:', cadastros.length);
 
     setActiveTab(tab);
   };
-
-  const activeListStatus = activeTab === 'incompletos'
-    ? 'pendentes'
-    : activeTab === 'completos'
-      ? 'enviados'
-      : null;
 
   const handleSelectCadastro = (cadastro: CadastroType) => {
     setSelectedCadastroReturnTab('incompletos');
@@ -174,6 +151,7 @@ export function Cadastro() {
 
   const handleModalSuccess = () => {
     void refresh();
+    setListRevision(value => value + 1);
     setSelectedCadastro(null);
     setActiveTab(selectedCadastroReturnTab);
     if (selectedCadastroReturnTab === 'link_pendencias') {
@@ -199,10 +177,10 @@ export function Cadastro() {
               </p>
               <div className="mt-3 hidden flex-wrap gap-2 text-xs sm:flex">
                 <span className="vm-dashboard-pill rounded-full px-2.5 py-1">
-                  {stats.cadastro_incompletos + stats.inclusao_incompletos} pendente(s)
+                  {statsError ?? (loadingStats ? 'Consultando...' : `${stats.cadastro_incompletos + stats.inclusao_incompletos} pendente(s)`)}
                 </span>
                 <span className="vm-dashboard-pill rounded-full px-2.5 py-1">
-                  {stats.cadastro_enviados + stats.inclusao_enviados} cadastrada(s)
+                  {statsError ?? (loadingStats ? 'Consultando...' : `${stats.cadastro_enviados + stats.inclusao_enviados} cadastrada(s)`)}
                 </span>
               </div>
             </div>
@@ -255,7 +233,7 @@ export function Cadastro() {
             <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-2 sm:mr-2" />
             <span className="hidden sm:inline">Adesões Pendentes</span>
             <span className="sm:hidden">Pendentes</span>
-            {(stats.cadastro_incompletos + stats.inclusao_incompletos) > 0 && (
+            {!loadingStats && !statsError && (stats.cadastro_incompletos + stats.inclusao_incompletos) > 0 && (
               <span className="vm-tab-badge-warning ml-2 rounded-full px-2 py-0.5 text-xs font-extrabold">
                 {stats.cadastro_incompletos + stats.inclusao_incompletos}
               </span>
@@ -271,7 +249,7 @@ export function Cadastro() {
             <CheckCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-2 sm:mr-2" />
             <span className="hidden xs:inline">Cadastradas</span>
             <span className="xs:hidden">Cadastradas</span>
-            {(stats.cadastro_enviados + stats.inclusao_enviados) > 0 && (
+            {!loadingStats && !statsError && (stats.cadastro_enviados + stats.inclusao_enviados) > 0 && (
               <span className="vm-tab-badge-success ml-2 rounded-full px-2 py-0.5 text-xs font-extrabold">
                 {stats.cadastro_enviados + stats.inclusao_enviados}
               </span>
@@ -294,22 +272,6 @@ export function Cadastro() {
           </button>
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-8 sm:py-12">
-            <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-emerald-600 animate-spin" />
-          </div>
-        ) : error && activeListStatus ? (
-          <div className="vm-cadastro-card rounded-2xl border-red-500/30 p-8 text-center">
-            <p className="text-red-700 font-medium">{error}</p>
-            <button
-              type="button"
-              onClick={() => void loadCadastros(activeListStatus, true)}
-              className="vm-glass-primary mt-4 rounded-lg px-4 py-2 font-medium text-white"
-            >
-              Tentar novamente
-            </button>
-          </div>
-        ) : (
           <div className="pb-4 sm:pb-8">
             {activeTab === 'novo' && (
               <div className="max-w-2xl">
@@ -345,13 +307,13 @@ export function Cadastro() {
             )}
             {activeTab === 'incompletos' && (
               <CadastrosIncompletosList
-                cadastros={cadastros}
+                 revision={listRevision}
                 onSelect={handleSelectCadastro}
-                onRefresh={refresh}
+                onRefresh={() => { setListRevision(value => value + 1); void refresh(); }}
               />
             )}
             {activeTab === 'completos' && (
-              <CadastrosCompletosList cadastros={cadastros} />
+              <CadastrosCompletosList  revision={listRevision} />
             )}
             {activeTab === 'link_pendencias' && (
               <LinkPendenciasList
@@ -361,7 +323,6 @@ export function Cadastro() {
               />
             )}
           </div>
-        )}
 
         {selectedCadastro && selectedCadastro.tipo_cadastro === 'inclusao_dependente' && (
           <ContinuarInclusaoDependenteModal

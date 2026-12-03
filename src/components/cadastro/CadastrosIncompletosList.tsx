@@ -1,4 +1,6 @@
-import { FileText, Clock, AlertCircle, CheckCircle2, Eye, Ban, User, Search, X, Filter, Tag, ChevronLeft, ChevronRight, Trash2, Download } from 'lucide-react';
+import { useCadastroPage, firstCadastroMonthDay, readCadastroDetail } from '../../hooks/useCadastroPage';
+import { CadastroPageControls } from './CadastroPageControls';
+import { Eye, Ban, User, Search, X, Filter, Trash2, Download } from 'lucide-react';
 import { useState, useMemo, useEffect } from 'react';
 import { Cadastro } from '../../hooks/useCadastros';
 import { formatCPF, formatDate } from '../../lib/cpf';
@@ -13,7 +15,7 @@ import { CadastrosGerenteView } from './CadastrosGerenteView';
 import { supabase } from '../../lib/supabase';
 
 interface CadastrosIncompletosListProps {
-  cadastros: Cadastro[];
+  revision?: number;
   onSelect: (cadastro: Cadastro) => void;
   onRefresh?: () => void;
 }
@@ -35,7 +37,7 @@ interface UserProfile {
   name: string;
 }
 
-export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: CadastrosIncompletosListProps) {
+export function CadastrosIncompletosList({ onSelect, onRefresh, revision = 0 }: CadastrosIncompletosListProps) {
   const { profile } = useAuth();
   const [viewERPData, setViewERPData] = useState<Cadastro | null>(null);
   const [cadastroParaExcluir, setCadastroParaExcluir] = useState<Cadastro | null>(null);
@@ -50,9 +52,9 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
   const [buscaCNPJAplicada, setBuscaCNPJAplicada] = useState('');
   const [buscaCodigo, setBuscaCodigo] = useState('');
   const [buscaCodigoAplicada, setBuscaCodigoAplicada] = useState('');
-  const [dataInicio, setDataInicio] = useState('');
+  const [dataInicio, setDataInicio] = useState(firstCadastroMonthDay);
   const [dataFim, setDataFim] = useState('');
-  const [dataInicioAplicada, setDataInicioAplicada] = useState('');
+  const [dataInicioAplicada, setDataInicioAplicada] = useState(firstCadastroMonthDay);
   const [dataFimAplicada, setDataFimAplicada] = useState('');
   const [tipoFiltro, setTipoFiltro] = useState<'todos' | 'cadastro' | 'inclusao_dependente'>('todos');
   const [tipoFiltroAplicado, setTipoFiltroAplicado] = useState<'todos' | 'cadastro' | 'inclusao_dependente'>('todos');
@@ -61,27 +63,26 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
   const [vendedorFiltro, setVendedorFiltro] = useState('');
   const [vendedorFiltroAplicado, setVendedorFiltroAplicado] = useState('');
   const [users, setUsers] = useState<UserProfile[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
+  const page = useCadastroPage({
+    status: 'pendentes', busca: tipoBuscaAplicada, nome: buscaNomeAplicada.trim(),
+    cpf: buscaCPFAplicada.replace(/\D/g, ''), cnpj: buscaCNPJAplicada.replace(/\D/g, ''), codigo: buscaCodigoAplicada.trim(),
+    tipo: tipoFiltroAplicado === 'todos' ? '' : tipoFiltroAplicado,
+    vendedor: vendedorFiltroAplicado, status_adesao: statusAdesaoFiltroAplicado,
+    inicio: dataInicioAplicada, fim: dataFimAplicada,
+  }, revision);
+  const cadastros = page.items;
+  const [exporting, setExporting] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const openDetail = async (cadastro: Cadastro, show: (row: Cadastro) => void) => {
+    setDetailError(null);
+    try { show(await readCadastroDetail(cadastro.id)); }
+    catch (error) { console.error('[cadastros.detail]', error); setDetailError('Nao foi possivel carregar os detalhes.'); }
+  };
 
-  const ITEMS_PER_PAGE = 12;
+
   // "adesoes_pendentes" e "incompleto" representam a mesma fila na tela.
-  const incompletos = cadastros.filter((c) => c.status === 'incompleto' || c.status === 'adesoes_pendentes');
 
-  const vendedoresUnicos = useMemo(() => {
-    const vendedoresSet = new Map<string, string>();
-    incompletos.forEach((c) => {
-      if (c.vendedor_id) {
-        const user = users.find(u => u.id === c.vendedor_id);
-        if (user) {
-          vendedoresSet.set(c.vendedor_id, user.name);
-        } else if (c.vendedor_nome) {
-          vendedoresSet.set(c.vendedor_id, c.vendedor_nome);
-        }
-      }
-    });
-    return Array.from(vendedoresSet.entries())
-      .sort((a, b) => a[1].localeCompare(b[1]));
-  }, [incompletos, users]);
+  const vendedoresUnicos = users.map(user => [user.id, user.name] as const);
 
   useEffect(() => {
     fetchStatus();
@@ -90,9 +91,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
   }, []);
 
   const setDefaultDateFilter = () => {
-    const now = new Date();
-    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-    const firstDayStr = firstDay.toISOString().split('T')[0];
+    const firstDayStr = firstCadastroMonthDay();
 
     setDataInicio(firstDayStr);
     setDataInicioAplicada(firstDayStr);
@@ -126,12 +125,6 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
     }
   };
 
-  const contarPessoas = (cadastros: Cadastro[]) => {
-    return cadastros.reduce((total, cadastro) => {
-      const dependentesArray = Array.isArray(cadastro.dependentes) ? cadastro.dependentes : [];
-      return total + 1 + dependentesArray.length;
-    }, 0);
-  };
 
   const handleAplicarFiltros = () => {
     setTipoBuscaAplicada(tipoBusca);
@@ -144,7 +137,6 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
     setTipoFiltroAplicado(tipoFiltro);
     setStatusAdesaoFiltroAplicado(statusAdesaoFiltro);
     setVendedorFiltroAplicado(vendedorFiltro);
-    setCurrentPage(1);
   };
 
   const handleChangeStatus = async (cadastroId: string, statusId: string) => {
@@ -156,6 +148,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
 
       if (error) throw error;
 
+      page.refresh();
       if (onRefresh) {
         await onRefresh();
       }
@@ -198,92 +191,20 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
     }
   };
 
-  if (profile?.role === 'SUPERVISOR') {
-    return <CadastrosSupervisorView cadastros={cadastros} onSelect={onSelect} statusFilter="incompleto" />;
-  }
-
-  if (profile?.role === 'GERENTE') {
-    return <CadastrosGerenteView cadastros={cadastros} onSelect={onSelect} statusFilter="incompleto" />;
-  }
-
-  // Total apenas com filtro de data (para o denominador do contador)
-  const cadastrosPorPeriodo = useMemo(() => {
-    return incompletos.filter((cadastro) => {
-      const dataCadastro = new Date(cadastro.created_at);
-      const matchDataInicio = !dataInicioAplicada || dataCadastro >= new Date(dataInicioAplicada);
-      const matchDataFim = !dataFimAplicada || dataCadastro <= new Date(dataFimAplicada + 'T23:59:59');
-      return matchDataInicio && matchDataFim;
-    });
-  }, [incompletos, dataInicioAplicada, dataFimAplicada]);
-
-  const cadastrosFiltrados = useMemo(() => {
-    return incompletos.filter((cadastro) => {
-      let matchBusca = true;
-
-      if (tipoBuscaAplicada === 'associado') {
-        if (buscaNomeAplicada || buscaCPFAplicada) {
-          const nomeLower = buscaNomeAplicada.toLowerCase().trim();
-          const cpfNumeros = buscaCPFAplicada.replace(/\D/g, '');
-
-          let matchNome = !buscaNomeAplicada || cadastro.nome?.toLowerCase().includes(nomeLower) || false;
-          let matchCPF = !buscaCPFAplicada || (cadastro.cpf && cadastro.cpf.includes(cpfNumeros)) || false;
-
-          matchBusca = matchNome && matchCPF;
-
-          if (!matchBusca && cadastro.dependentes) {
-            const dependentesArray = Array.isArray(cadastro.dependentes) ? cadastro.dependentes : [];
-            matchBusca = dependentesArray.some((dep: any) => {
-              const matchDepNome = !buscaNomeAplicada || dep.nome?.toLowerCase().includes(nomeLower) || false;
-              const matchDepCPF = !buscaCPFAplicada || (dep.cpf && dep.cpf.replace(/\D/g, '').includes(cpfNumeros)) || false;
-              return matchDepNome && matchDepCPF;
-            });
-          }
-        }
-      } else {
-        if (buscaNomeAplicada || buscaCNPJAplicada || buscaCodigoAplicada) {
-          const nomeLower = buscaNomeAplicada.toLowerCase().trim();
-          const cnpjNumeros = buscaCNPJAplicada.replace(/\D/g, '');
-          const codigoStr = buscaCodigoAplicada.trim();
-
-          const matchNome = !buscaNomeAplicada || cadastro.empresa_nome?.toLowerCase().includes(nomeLower) || false;
-          const matchCNPJ = !buscaCNPJAplicada || cadastro.empresa_cnpj?.replace(/\D/g, '').includes(cnpjNumeros) || false;
-          const matchCodigo = !buscaCodigoAplicada || (cadastro.empresa_codigo && cadastro.empresa_codigo.toString().includes(codigoStr)) || false;
-
-          matchBusca = matchNome && matchCNPJ && matchCodigo;
-        }
-      }
-
-      const dataCadastro = new Date(cadastro.created_at);
-      const matchDataInicio = !dataInicioAplicada || dataCadastro >= new Date(dataInicioAplicada);
-      const matchDataFim = !dataFimAplicada || dataCadastro <= new Date(dataFimAplicada + 'T23:59:59');
-
-      let matchTipo = true;
-      if (tipoFiltroAplicado !== 'todos') {
-        matchTipo = cadastro.tipo_cadastro === tipoFiltroAplicado;
-      }
-
-      let matchStatusAdesao = true;
-      if (statusAdesaoFiltroAplicado) {
-        matchStatusAdesao = cadastro.status_adesao_id === statusAdesaoFiltroAplicado;
-      }
-
-      let matchVendedor = true;
-      if (vendedorFiltroAplicado) {
-        matchVendedor = cadastro.vendedor_id === vendedorFiltroAplicado;
-      }
-
-      return matchBusca && matchDataInicio && matchDataFim && matchTipo && matchStatusAdesao && matchVendedor;
-    });
-  }, [incompletos, tipoBuscaAplicada, buscaNomeAplicada, buscaCPFAplicada, buscaCNPJAplicada, buscaCodigoAplicada, dataInicioAplicada, dataFimAplicada, tipoFiltroAplicado, statusAdesaoFiltroAplicado, vendedorFiltroAplicado]);
+  const cadastrosFiltrados = cadastros;
 
   const handleExportarXlsx = async () => {
     if (cadastrosFiltrados.length === 0) {
       return;
     }
 
+    setExporting(true);
+    setDetailError(null);
+    try {
     const XLSX = await import('xlsx');
 
-    const linhas = cadastrosFiltrados.map((cadastro) => {
+    const allRows = await page.exportAll();
+    const linhas = allRows.map((cadastro) => {
       const statusAdesao = statusList.find((status) => status.id === cadastro.status_adesao_id);
       const exibirCpf = cadastro.cpf && !cadastro.cpf.includes('-');
       const tipoCadastroLabel = cadastro.tipo_cadastro === 'inclusao_dependente' ? 'Inclusão de Dependente' : 'Cadastro';
@@ -309,6 +230,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
 
     const dataAtual = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(workbook, `adesões-pendentes-${dataAtual}.xlsx`);
+    } finally { setExporting(false); }
   };
 
 
@@ -341,42 +263,8 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
   }, [cadastrosFiltrados]);
 
   // Paginação
-  const totalPages = Math.ceil(clientesGrouped.length / ITEMS_PER_PAGE);
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-  const endIndex = startIndex + ITEMS_PER_PAGE;
-  const clientesPaginados = clientesGrouped.slice(startIndex, endIndex);
+  const clientesPaginados = clientesGrouped;
 
-  // Calcular quais páginas mostrar (máximo 10 páginas visíveis)
-  const getVisiblePages = () => {
-    const maxVisible = 10;
-    if (totalPages <= maxVisible) {
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    }
-
-    const halfVisible = Math.floor(maxVisible / 2);
-    let startPage = Math.max(1, currentPage - halfVisible);
-    let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-
-    // Ajustar se chegou no fim
-    if (endPage - startPage < maxVisible - 1) {
-      startPage = Math.max(1, endPage - maxVisible + 1);
-    }
-
-    return Array.from({ length: endPage - startPage + 1 }, (_, i) => startPage + i);
-  };
-
-  const visiblePages = getVisiblePages();
-
-  if (incompletos.length === 0) {
-    return (
-      <div className="vm-cadastro-card rounded-3xl p-12">
-        <div className="text-center">
-          <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">Nenhum cadastro incompleto</p>
-        </div>
-      </div>
-    );
-  }
 
   const limparFiltros = () => {
     setTipoBusca('associado');
@@ -582,12 +470,12 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
 
           <div className="flex items-end">
             <Button
-              onClick={() => void handleExportarXlsx()}
-              disabled={cadastrosFiltrados.length === 0}
+              onClick={() => void handleExportarXlsx().catch(error => { console.error("[cadastros.export]", error); setDetailError("Exportacao nao concluida. Nenhum arquivo parcial foi gerado."); })}
+              disabled={exporting || page.loading || cadastrosFiltrados.length === 0}
               className="w-full flex items-center justify-center gap-2"
             >
               <Download className="w-4 h-4" />
-              Exportar
+              {exporting ? 'Exportando...' : 'Exportar'}
             </Button>
           </div>
         </div>
@@ -599,12 +487,18 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
           </Button>
 
           <div className="vm-muted-text text-sm">
-            Mostrando {cadastrosFiltrados.length} de {cadastrosPorPeriodo.length} {cadastrosPorPeriodo.length === 1 ? 'adesão' : 'adesões'}
+            Nesta pagina: {cadastrosFiltrados.length}
           </div>
         </div>
       </div>
 
-      {cadastrosFiltrados.length === 0 ? (
+      <CadastroPageControls page={page} />
+      {detailError && <p role="alert" className="text-red-600">{detailError}</p>}
+      {page.loading || page.error ? null : profile?.role === 'SUPERVISOR' ? (
+        <CadastrosSupervisorView cadastros={cadastros} statusFilter="incompleto" onSelect={(row) => void openDetail(row, onSelect)} />
+      ) : profile?.role === 'GERENTE' ? (
+        <CadastrosGerenteView cadastros={cadastros} statusFilter="incompleto" onSelect={(row) => void openDetail(row, onSelect)} />
+      ) : cadastrosFiltrados.length === 0 ? (
         <div className="vm-cadastro-card rounded-3xl p-12">
           <div className="text-center">
             <Search className="w-12 h-12 text-slate-300 mx-auto mb-3" />
@@ -637,7 +531,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
             <div className="p-4 space-y-3">
               {cliente.cadastros.map((cadastro, idx) => {
                 const isBlocked = !!cadastro.motivo_bloqueio;
-                const hasERPData = cadastro.erp_dados_associado && Object.keys(cadastro.erp_dados_associado as object).length > 0;
+                const hasERPData = cadastro.has_erp_data === true;
                 const statusAdesao = statusList.find(s => s.id === cadastro.status_adesao_id);
 
                 return (
@@ -726,7 +620,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setViewERPData(cadastro);
+                              void openDetail(cadastro, setViewERPData);
                             }}
                             className="p-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                             title="Ver dados do ERP"
@@ -748,7 +642,7 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
                         )}
                         {!isBlocked && (
                           <button
-                            onClick={() => onSelect(cadastro)}
+                            onClick={() => void openDetail(cadastro, onSelect)}
                             className="vm-glass-secondary rounded-lg px-4 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300"
                           >
                             Continuar →
@@ -762,70 +656,6 @@ export function CadastrosIncompletosList({ cadastros, onSelect, onRefresh }: Cad
             </div>
           </div>
         ))}
-        </div>
-      )}
-
-      {totalPages > 1 && cadastrosFiltrados.length > 0 && (
-        <div className="flex items-center justify-center gap-4 mt-6">
-          <button
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            className="vm-glass-secondary rounded-lg p-2 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-
-          <div className="flex items-center gap-2">
-            {visiblePages[0] > 1 && (
-              <>
-                <button
-                  onClick={() => setCurrentPage(1)}
-                  className="vm-glass-secondary rounded-lg px-3 py-1.5 text-sm font-medium"
-                >
-                  1
-                </button>
-                {visiblePages[0] > 2 && (
-                  <span className="text-slate-400 px-2">...</span>
-                )}
-              </>
-            )}
-
-            {visiblePages.map((page) => (
-              <button
-                key={page}
-                onClick={() => setCurrentPage(page)}
-                className={`px-3 py-1.5 rounded-lg font-medium text-sm transition-colors ${
-                  currentPage === page
-                    ? 'bg-emerald-600 text-white'
-                    : 'vm-glass-secondary'
-                }`}
-              >
-                {page}
-              </button>
-            ))}
-
-            {visiblePages[visiblePages.length - 1] < totalPages && (
-              <>
-                {visiblePages[visiblePages.length - 1] < totalPages - 1 && (
-                  <span className="text-slate-400 px-2">...</span>
-                )}
-                <button
-                  onClick={() => setCurrentPage(totalPages)}
-                  className="vm-glass-secondary rounded-lg px-3 py-1.5 text-sm font-medium"
-                >
-                  {totalPages}
-                </button>
-              </>
-            )}
-          </div>
-
-          <button
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages}
-            className="vm-glass-secondary rounded-lg p-2 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
         </div>
       )}
 

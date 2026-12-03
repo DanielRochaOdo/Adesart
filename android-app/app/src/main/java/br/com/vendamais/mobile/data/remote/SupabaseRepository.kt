@@ -1,6 +1,9 @@
 package br.com.vendamais.mobile.data.remote
 
 import br.com.vendamais.mobile.AppConfig
+import br.com.vendamais.mobile.data.models.CadastroPage
+import br.com.vendamais.mobile.data.models.CadastroListFilter
+import kotlinx.serialization.json.encodeToJsonElement
 import br.com.vendamais.mobile.BuildConfig
 import br.com.vendamais.mobile.data.auth.SavedSession
 import br.com.vendamais.mobile.data.models.AdminTeam
@@ -61,6 +64,8 @@ class SupabaseRepository(
     private val client: HttpClient,
     private val json: Json,
 ) {
+    private val cadastroFilterJson = Json(json) { encodeDefaults = true }
+
     suspend fun fetchProfile(session: SavedSession): MobileProfile {
         return getList<MobileProfile>(
             path = "profiles",
@@ -262,46 +267,36 @@ class SupabaseRepository(
         if (!response.status.isSuccess()) throw IllegalStateException("Falha ao registrar versao do app.")
     }
 
-    suspend fun fetchCadastros(session: SavedSession): List<CadastroResumo> {
-        val allCadastros = mutableListOf<CadastroResumo>()
-        var offset = 0
-        // Smaller pages cap peak response/decoder memory on lower-end Android devices.
-        val pageSize = 250
+    suspend fun fetchCadastrosPage(session: SavedSession, filter: CadastroListFilter, after: JsonObject? = null): CadastroPage {
+        return client.safePost(
+            url = "${AppConfig.supabaseUrl}/rest/v1/rpc/get_cadastros_page_v1",
+            json = json,
+            body = buildJsonObject {
+                put("p_filter", cadastroFilterJson.encodeToJsonElement(filter))
+                put("p_after", after ?: JsonNull)
+                put("p_limit", 50)
+            },
+        ) { applyAuthHeaders(session) }
+    }
 
-        while (true) {
-            val chunk = getList<CadastroResumo>(
-                path = "cadastros",
-                session = session,
-                query = {
-                    parameter(
-                        "select",
-                        "id,status,tipo_cadastro,nome,cpf,empresa_nome,empresa_cnpj,empresa_codigo,status_adesao_id,created_by,team_id,vendedor_id,vendedor_codigo,vendedor_nome,adesionista_id,adesionista_codigo,adesionista_nome,plano_codigo,plano_nome,fluxo_publico,origem_link_id,dependentes,created_at,updated_at"
-                    )
-                    parameter("order", "updated_at.desc")
-                    parameter("limit", pageSize)
-                    parameter("offset", offset)
-                },
-            )
+    suspend fun countCadastros(session: SavedSession, filter: CadastroListFilter): Long = client.safePost(
+        url = "${AppConfig.supabaseUrl}/rest/v1/rpc/count_cadastros_filtered_v1",
+        json = json,
+        body = buildJsonObject { put("p_filter", cadastroFilterJson.encodeToJsonElement(filter)) },
+    ) { applyAuthHeaders(session) }
 
-            // The full dependent JSON is needed by the editor, but the list only needs
-            // name/CPF search. Keep a compact search index instead of retaining every
-            // dependent object's entire ERP payload for every loaded cadastro.
-            allCadastros += chunk.map { cadastro ->
-                val dependentesBusca = runCatching {
-                    cadastro.dependentes?.jsonArray.orEmpty().mapNotNull { dependente ->
-                        val obj = dependente.jsonObject
-                        val nome = obj["nome"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val cpf = obj["cpf"]?.jsonPrimitive?.contentOrNull.orEmpty().filter(Char::isDigit)
-                        if (nome.isBlank() && cpf.isBlank()) null else CadastroDependenteBusca(nome, cpf)
-                    }
-                }.getOrDefault(emptyList())
-                cadastro.copy(dependentes = null, dependentesBusca = dependentesBusca)
-            }
-            if (chunk.size < pageSize) break
-            offset += pageSize
-        }
-
-        return allCadastros
+    suspend fun exportCadastros(session: SavedSession, filter: CadastroListFilter): List<CadastroResumo> {
+        val rows = mutableListOf<CadastroResumo>()
+        var cursor: JsonObject? = null
+        do {
+            val page = fetchCadastrosPage(session, filter, cursor)
+            rows.addAll(page.items)
+            if (!page.hasMore) break
+            val next = requireNotNull(page.nextCursor) { "Pagina sem cursor de continuidade" }
+            check(next != cursor) { "Cursor de exportacao nao avancou" }
+            cursor = next
+        } while (true)
+        return rows
     }
 
     suspend fun fetchCadastroDetalhe(session: SavedSession, id: String): CadastroDetalhe {

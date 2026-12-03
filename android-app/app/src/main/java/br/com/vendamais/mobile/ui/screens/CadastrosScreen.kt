@@ -71,6 +71,7 @@ import br.com.vendamais.mobile.domain.cadastro.CadastroApiErrorMapper
 import br.com.vendamais.mobile.domain.cadastro.CadastroModalSignal
 import br.com.vendamais.mobile.domain.cadastro.isPendingCadastroStatus
 import br.com.vendamais.mobile.ui.AppUiState
+import br.com.vendamais.mobile.data.models.CadastroListFilter
 import br.com.vendamais.mobile.ui.AppViewModel
 import br.com.vendamais.mobile.ui.CadastroAreaTab
 import br.com.vendamais.mobile.ui.CadastroFiltro
@@ -161,154 +162,65 @@ fun CadastrosScreen(
     val cadastrosListState = rememberLazyListState()
     var showInclusaoDialog by rememberSaveable { mutableStateOf(false) }
     var exportMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var filterError by rememberSaveable { mutableStateOf<String?>(null) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val defaultDataInicio = firstDayOfCurrentMonthIso()
     var tipoBusca by rememberSaveable { mutableStateOf(TipoBuscaFiltro.ASSOCIADO) }
-    var tipoBuscaAplicada by rememberSaveable { mutableStateOf(TipoBuscaFiltro.ASSOCIADO) }
     var buscaNome by rememberSaveable { mutableStateOf("") }
-    var buscaNomeAplicada by rememberSaveable { mutableStateOf("") }
     var buscaCpf by rememberSaveable { mutableStateOf("") }
-    var buscaCpfAplicada by rememberSaveable { mutableStateOf("") }
     var buscaCnpj by rememberSaveable { mutableStateOf("") }
-    var buscaCnpjAplicada by rememberSaveable { mutableStateOf("") }
     var buscaCodigo by rememberSaveable { mutableStateOf("") }
-    var buscaCodigoAplicada by rememberSaveable { mutableStateOf("") }
     var tipoCadastroFiltro by rememberSaveable { mutableStateOf("todos") }
-    var tipoCadastroFiltroAplicado by rememberSaveable { mutableStateOf("todos") }
     var vendedorFiltro by rememberSaveable { mutableStateOf("") }
-    var vendedorFiltroAplicado by rememberSaveable { mutableStateOf("") }
     var statusAdesaoFiltro by rememberSaveable { mutableStateOf("") }
-    var statusAdesaoFiltroAplicado by rememberSaveable { mutableStateOf("") }
     var dataInicioFiltro by rememberSaveable { mutableStateOf(defaultDataInicio) }
     var dataFimFiltro by rememberSaveable { mutableStateOf("") }
-    var dataInicioFiltroAplicado by rememberSaveable { mutableStateOf(defaultDataInicio) }
-    var dataFimFiltroAplicado by rememberSaveable { mutableStateOf("") }
 
-    val cpfsComCadastroConcluido = state.cadastros
-        .asSequence()
-        .filter { it.status == "enviado" && it.tipoCadastro == "cadastro" }
-        .map { it.cpf.filter(Char::isDigit) }
-        .filter { it.length == 11 }
-        .toSet()
-    val baseCadastros = state.cadastros.filter { cadastro ->
-        when (state.cadastroFiltro) {
-            CadastroFiltro.PENDENTES -> {
-                val cpf = cadastro.cpf.filter(Char::isDigit)
-                isPendingCadastroStatus(cadastro.status) &&
-                    !(cadastro.tipoCadastro == "cadastro" && cpf.length == 11 && cpf in cpfsComCadastroConcluido)
-            }
-            CadastroFiltro.ENVIADOS -> cadastro.status == "enviado"
-        }
-    }
-    val buscaNomeAplicadaTrim = buscaNomeAplicada.trim()
-    val buscaCpfAplicadaDigits = buscaCpfAplicada.filter(Char::isDigit)
-    val buscaCnpjAplicadaDigits = buscaCnpjAplicada.filter(Char::isDigit)
-    val buscaCodigoAplicadaTrim = buscaCodigoAplicada.trim()
-    val vendedorFiltroAplicadoTrim = vendedorFiltroAplicado.trim()
-    val dataInicio = parseFilterDate(dataInicioFiltroAplicado)
-    val dataFim = parseFilterDate(dataFimFiltroAplicado)
-    val isVendedor = state.profile?.role == "VENDEDOR"
-
-    val cadastrosPorPeriodo = baseCadastros.filter { cadastro ->
-        val cadastroData = parseCadastroDate(resolveCadastroDateForFilter(cadastro, state.cadastroFiltro))
-        val matchesDataInicio = dataInicio?.let { start -> cadastroData?.let { !it.isBefore(start) } ?: false } ?: true
-        val matchesDataFim = dataFim?.let { end -> cadastroData?.let { !it.isAfter(end) } ?: false } ?: true
-        matchesDataInicio && matchesDataFim
-    }
-
-    val filteredCadastros = baseCadastros.filter { cadastro ->
-        val matchesBusca = when (tipoBuscaAplicada) {
-            TipoBuscaFiltro.ASSOCIADO -> {
-                val matchNomeTitular = buscaNomeAplicadaTrim.isBlank() || cadastro.nome.orEmpty().contains(buscaNomeAplicadaTrim, ignoreCase = true)
-                val matchCpfTitular = buscaCpfAplicadaDigits.isBlank() || cadastro.cpf.filter(Char::isDigit).contains(buscaCpfAplicadaDigits)
-                val titularOk = matchNomeTitular && matchCpfTitular
-                if (titularOk) {
-                    true
-                } else {
-                    searchInDependentes(cadastro, buscaNomeAplicadaTrim, buscaCpfAplicadaDigits)
-                }
-            }
-            TipoBuscaFiltro.EMPRESA -> {
-                val matchNomeEmpresa = buscaNomeAplicadaTrim.isBlank() || cadastro.empresaNome.orEmpty().contains(buscaNomeAplicadaTrim, ignoreCase = true)
-                val matchCnpj = buscaCnpjAplicadaDigits.isBlank() || cadastro.empresaCnpj.orEmpty().filter(Char::isDigit).contains(buscaCnpjAplicadaDigits)
-                val matchCodigo = buscaCodigoAplicadaTrim.isBlank() || cadastro.empresaCodigo?.toString()?.contains(buscaCodigoAplicadaTrim) == true
-                matchNomeEmpresa && matchCnpj && matchCodigo
-            }
-        }
-
-        val matchesTipo = when (tipoCadastroFiltroAplicado) {
-            "cadastro" -> cadastro.tipoCadastro == "cadastro"
-            "inclusao_dependente" -> cadastro.tipoCadastro == "inclusao_dependente"
-            else -> true
-        }
-
-        val matchesStatusAdesao = if (statusAdesaoFiltroAplicado.isBlank()) {
-            true
-        } else {
-            cadastro.statusAdesaoId == statusAdesaoFiltroAplicado
-        }
-
-        val matchesVendedor = if (isVendedor || vendedorFiltroAplicadoTrim.isBlank()) {
-            true
-        } else {
-            cadastro.vendedorId == vendedorFiltroAplicadoTrim
-        }
-
-        val cadastroData = parseCadastroDate(resolveCadastroDateForFilter(cadastro, state.cadastroFiltro))
-        val matchesDataInicio = dataInicio?.let { start -> cadastroData?.let { !it.isBefore(start) } ?: false } ?: true
-        val matchesDataFim = dataFim?.let { end -> cadastroData?.let { !it.isAfter(end) } ?: false } ?: true
-
-        matchesBusca && matchesTipo && matchesStatusAdesao && matchesVendedor && matchesDataInicio && matchesDataFim
-    }
-    val vendedoresUnicos = baseCadastros
-        .mapNotNull { cadastro ->
-            val id = cadastro.vendedorId?.trim().orEmpty()
-            val nome = cadastro.vendedorNome?.trim().orEmpty()
-            if (id.isBlank()) null else id to (nome.ifBlank { "Vendedor" })
-        }
-        .distinctBy { it.first }
-        .sortedBy { it.second.lowercase() }
+    val baseCadastros = state.cadastros
+    val filteredCadastros = state.cadastros
+    val vendedoresUnicos = state.vendedores.map { it.id to it.name }
 
     fun applyFilters() {
-        tipoBuscaAplicada = tipoBusca
-        buscaNomeAplicada = buscaNome
-        buscaCpfAplicada = buscaCpf
-        buscaCnpjAplicada = buscaCnpj
-        buscaCodigoAplicada = buscaCodigo
-        tipoCadastroFiltroAplicado = tipoCadastroFiltro
-        statusAdesaoFiltroAplicado = statusAdesaoFiltro
-        vendedorFiltroAplicado = vendedorFiltro
-        dataInicioFiltroAplicado = dataInicioFiltro
-        dataFimFiltroAplicado = dataFimFiltro
+        val inicio = parseFilterDate(dataInicioFiltro)
+        val fim = parseFilterDate(dataFimFiltro)
+        if ((dataInicioFiltro.isNotBlank() && inicio == null) ||
+            (dataFimFiltro.isNotBlank() && fim == null) ||
+            (inicio != null && fim != null && inicio > fim)) {
+            filterError = "Informe um periodo valido para consultar os cadastros."
+            return
+        }
+        filterError = null
+        viewModel.applyCadastroListFilter(CadastroListFilter(
+            status = if (state.cadastroFiltro == CadastroFiltro.ENVIADOS) "enviados" else "pendentes",
+            busca = if (tipoBusca == TipoBuscaFiltro.EMPRESA) "empresa" else "associado",
+            nome = buscaNome.trim(), cpf = buscaCpf.filter(Char::isDigit),
+            cnpj = buscaCnpj.filter(Char::isDigit), codigo = buscaCodigo.trim(),
+            tipo = tipoCadastroFiltro.takeUnless { it == "todos" }.orEmpty(),
+            vendedor = vendedorFiltro, statusAdesao = statusAdesaoFiltro,
+            inicio = inicio?.toString().orEmpty(),
+            fim = fim?.toString().orEmpty(),
+        ))
     }
 
     fun clearFilters() {
+        filterError = null
         tipoBusca = TipoBuscaFiltro.ASSOCIADO
-        tipoBuscaAplicada = TipoBuscaFiltro.ASSOCIADO
         buscaNome = ""
-        buscaNomeAplicada = ""
         buscaCpf = ""
-        buscaCpfAplicada = ""
         buscaCnpj = ""
-        buscaCnpjAplicada = ""
         buscaCodigo = ""
-        buscaCodigoAplicada = ""
         tipoCadastroFiltro = "todos"
-        tipoCadastroFiltroAplicado = "todos"
         statusAdesaoFiltro = ""
-        statusAdesaoFiltroAplicado = ""
         vendedorFiltro = ""
-        vendedorFiltroAplicado = ""
         dataInicioFiltro = defaultDataInicio
-        dataInicioFiltroAplicado = defaultDataInicio
         dataFimFiltro = ""
-        dataFimFiltroAplicado = ""
+        viewModel.applyCadastroListFilter(CadastroListFilter(status = state.cadastroListFilter.status))
     }
 
     val pendentesCount = (state.cadastroStats.cadastro_incompletos + state.cadastroStats.inclusao_incompletos)
-        .takeIf { state.cadastrosLoaded && state.cadastrosError == null }
+        .takeIf { state.cadastroStatsAvailable }
     val completosCount = (state.cadastroStats.cadastro_enviados + state.cadastroStats.inclusao_enviados)
-        .takeIf { state.cadastrosLoaded && state.cadastrosError == null }
+        .takeIf { state.cadastroStatsAvailable }
     val linkPendenciasCount = state.linkWorkspace.linkPendencias.count {
         it.status !in setOf("enviado", "encerrado")
     }
@@ -316,7 +228,7 @@ fun CadastrosScreen(
     val isListTab = state.cadastroTab in setOf(CadastroAreaTab.INCOMPLETOS, CadastroAreaTab.COMPLETOS)
     val useSupervisorGroupedView = isListTab && profileRole == "SUPERVISOR"
     val useGerenteGroupedView = isListTab && profileRole == "GERENTE"
-    val exportCadastros = if (useSupervisorGroupedView || useGerenteGroupedView) baseCadastros else filteredCadastros
+    var exporting by remember { mutableStateOf(false) }
 
     LazyColumn(
         state = cadastrosListState,
@@ -472,20 +384,25 @@ fun CadastrosScreen(
                         WebCard {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 VendaButton(
-                                    label = "Exportar XLSX",
+                                    label = if (exporting) "Exportando..." else "Exportar XLSX",
                                     onClick = {
-                                        val uri = PendingCadastrosXlsxExporter.exportToDownloads(
-                                            context = context,
-                                            cadastros = exportCadastros,
-                                            statusLabels = state.statusAdesoes.associate { it.id to it.nome },
-                                        )
-                                        exportMessage = if (uri != null) {
-                                            "Planilha salva em Downloads/VendaMais."
-                                        } else {
-                                            "Nao foi possivel gerar a planilha."
+                                        contractScope.launch {
+                                            exporting = true
+                                            try {
+                                                val rows = viewModel.exportFilteredCadastros()
+                                                val uri = PendingCadastrosXlsxExporter.exportToDownloads(
+                                                    context = context, cadastros = rows,
+                                                    statusLabels = state.statusAdesoes.associate { it.id to it.nome },
+                                                )
+                                                exportMessage = if (uri != null) "Planilha completa salva em Downloads/VendaMais." else "Nao foi possivel gerar a planilha."
+                                            } catch (error: Exception) {
+                                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                                android.util.Log.e("VendaMaisApp", "Falha na exportacao completa", error)
+                                                exportMessage = "Exportacao nao concluida: ${error.message}"
+                                            } finally { exporting = false }
                                         }
                                     },
-                                    enabled = exportCadastros.isNotEmpty(),
+                                    enabled = !exporting,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 exportMessage?.let {
@@ -500,6 +417,51 @@ fun CadastrosScreen(
                     }
                 }
 
+                    item {
+                        CadastrosFilterPanel(
+                            expanded = showFilters,
+                            onToggleExpanded = { showFilters = !showFilters },
+                            isVendedor = state.profile?.role == "VENDEDOR",
+                            tipoBusca = tipoBusca,
+                            onTipoBuscaChange = { tipoBusca = it },
+                            buscaNome = buscaNome,
+                            onBuscaNomeChange = { buscaNome = it },
+                            buscaCpf = buscaCpf,
+                            onBuscaCpfChange = { buscaCpf = it },
+                            buscaCnpj = buscaCnpj,
+                            onBuscaCnpjChange = { buscaCnpj = it },
+                            buscaCodigo = buscaCodigo,
+                            onBuscaCodigoChange = { buscaCodigo = it },
+                            tipoCadastroFiltro = tipoCadastroFiltro,
+                            onTipoCadastroFiltroChange = { tipoCadastroFiltro = it },
+                            statusAdesaoFiltro = statusAdesaoFiltro,
+                            onStatusAdesaoFiltroChange = { statusAdesaoFiltro = it },
+                            statusOptions = state.statusAdesoes.map { it.id to it.nome },
+                            vendedorFiltro = vendedorFiltro,
+                            onVendedorFiltroChange = { vendedorFiltro = it },
+                            vendedorOptions = vendedoresUnicos,
+                            dataInicioFiltro = dataInicioFiltro,
+                            onDataInicioFiltroChange = { dataInicioFiltro = it },
+                            dataFimFiltro = dataFimFiltro,
+                            onDataFimFiltroChange = { dataFimFiltro = it },
+                            onApplyFilters = ::applyFilters,
+                            filteredCount = filteredCadastros.size,
+                            totalCount = state.cadastroFilteredCount,
+                            onClearFilters = ::clearFilters,
+                        )
+                    }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        filterError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Text("Pagina ${state.cadastroPageNumber} - grupos e registros desta pagina")
+                        state.cadastroCountError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            VendaButton(label = "Anterior", enabled = !state.cadastrosLoading && state.cadastroPageNumber > 1, onClick = { viewModel.previousCadastroPage() })
+                            VendaButton(label = "Proxima", enabled = !state.cadastrosLoading && state.cadastroHasMore, onClick = { viewModel.nextCadastroPage() })
+                        }
+                    }
+                }
                 if (state.cadastrosError != null) {
                     item {
                         WebCard {
@@ -552,39 +514,6 @@ fun CadastrosScreen(
                         }
                     }
                 } else {
-                    item {
-                        CadastrosFilterPanel(
-                            expanded = showFilters,
-                            onToggleExpanded = { showFilters = !showFilters },
-                            isVendedor = state.profile?.role == "VENDEDOR",
-                            tipoBusca = tipoBusca,
-                            onTipoBuscaChange = { tipoBusca = it },
-                            buscaNome = buscaNome,
-                            onBuscaNomeChange = { buscaNome = it },
-                            buscaCpf = buscaCpf,
-                            onBuscaCpfChange = { buscaCpf = it },
-                            buscaCnpj = buscaCnpj,
-                            onBuscaCnpjChange = { buscaCnpj = it },
-                            buscaCodigo = buscaCodigo,
-                            onBuscaCodigoChange = { buscaCodigo = it },
-                            tipoCadastroFiltro = tipoCadastroFiltro,
-                            onTipoCadastroFiltroChange = { tipoCadastroFiltro = it },
-                            statusAdesaoFiltro = statusAdesaoFiltro,
-                            onStatusAdesaoFiltroChange = { statusAdesaoFiltro = it },
-                            statusOptions = state.statusAdesoes.map { it.id to it.nome },
-                            vendedorFiltro = vendedorFiltro,
-                            onVendedorFiltroChange = { vendedorFiltro = it },
-                            vendedorOptions = vendedoresUnicos,
-                            dataInicioFiltro = dataInicioFiltro,
-                            onDataInicioFiltroChange = { dataInicioFiltro = it },
-                            dataFimFiltro = dataFimFiltro,
-                            onDataFimFiltroChange = { dataFimFiltro = it },
-                            onApplyFilters = ::applyFilters,
-                            filteredCount = filteredCadastros.size,
-                            totalCount = cadastrosPorPeriodo.size,
-                            onClearFilters = ::clearFilters,
-                        )
-                    }
 
                     if (state.cadastrosLoading && !state.cadastrosLoaded) {
                         item {
@@ -1064,7 +993,7 @@ private fun CadastrosFilterPanel(
     onDataFimFiltroChange: (String) -> Unit,
     onApplyFilters: () -> Unit,
     filteredCount: Int,
-    totalCount: Int,
+    totalCount: Long?,
     onClearFilters: () -> Unit,
 ) {
     WebCard {
@@ -1080,7 +1009,7 @@ private fun CadastrosFilterPanel(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Mostrando $filteredCount de $totalCount adesoes",
+                        text = "Nesta pagina: $filteredCount ? Total: ${totalCount?.toString() ?: "consultando"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate500,
                         maxLines = 2,

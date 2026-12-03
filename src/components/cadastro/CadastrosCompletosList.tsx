@@ -1,4 +1,6 @@
-import { FileText, CheckCircle2, Eye, Building2, Search, X, Filter, ChevronLeft, ChevronRight, User } from 'lucide-react';
+import { useCadastroPage, firstCadastroMonthDay, readCadastroDetail } from '../../hooks/useCadastroPage';
+import { CadastroPageControls } from './CadastroPageControls';
+import { CheckCircle2, Eye, Building2, Search, X, Filter, User } from 'lucide-react';
 import { useState, useMemo, useEffect } from 'react';
 import { Cadastro } from '../../hooks/useCadastros';
 import { formatCPF, formatDate } from '../../lib/cpf';
@@ -11,7 +13,7 @@ import { CadastrosSupervisorView } from './CadastrosSupervisorView';
 import { CadastrosGerenteView } from './CadastrosGerenteView';
 
 interface CadastrosCompletosListProps {
-  cadastros: Cadastro[];
+  revision?: number;
 }
 
 interface EmpresaGroup {
@@ -21,9 +23,8 @@ interface EmpresaGroup {
   cadastros: Cadastro[];
 }
 
-const ITEMS_PER_PAGE = 12;
 
-export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProps) {
+export function CadastrosCompletosList({ revision = 0 }: CadastrosCompletosListProps) {
   const { profile } = useAuth();
   const { parentescos } = useConfigCadastro();
   const [viewDetails, setViewDetails] = useState<Cadastro | null>(null);
@@ -37,34 +38,39 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
   const [buscaCNPJAplicada, setBuscaCNPJAplicada] = useState('');
   const [buscaCodigo, setBuscaCodigo] = useState('');
   const [buscaCodigoAplicada, setBuscaCodigoAplicada] = useState('');
-  const [dataInicio, setDataInicio] = useState('');
+  const [dataInicio, setDataInicio] = useState(firstCadastroMonthDay);
   const [dataFim, setDataFim] = useState('');
-  const [dataInicioAplicada, setDataInicioAplicada] = useState('');
+  const [dataInicioAplicada, setDataInicioAplicada] = useState(firstCadastroMonthDay);
   const [dataFimAplicada, setDataFimAplicada] = useState('');
   const [tipoFiltro, setTipoFiltro] = useState<'todos' | 'cadastro' | 'inclusao_dependente'>('todos');
   const [tipoFiltroAplicado, setTipoFiltroAplicado] = useState<'todos' | 'cadastro' | 'inclusao_dependente'>('todos');
-  const [currentPage, setCurrentPage] = useState(1);
+  const page = useCadastroPage({
+    status: 'enviados', busca: tipoBuscaAplicada, nome: buscaNomeAplicada.trim(),
+    cpf: buscaCPFAplicada.replace(/\D/g, ''), cnpj: buscaCNPJAplicada.replace(/\D/g, ''), codigo: buscaCodigoAplicada.trim(),
+    tipo: tipoFiltroAplicado === 'todos' ? '' : tipoFiltroAplicado,
+    vendedor: '', status_adesao: '',
+    inicio: dataInicioAplicada, fim: dataFimAplicada,
+  }, revision);
+  const cadastros = page.items;
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const openDetail = async (cadastro: Cadastro, show: (row: Cadastro) => void) => {
+    setDetailError(null);
+    try { show(await readCadastroDetail(cadastro.id)); }
+    catch (error) { console.error('[cadastros.detail]', error); setDetailError('Nao foi possivel carregar os detalhes.'); }
+  };
 
-  const completos = cadastros.filter((c) => c.status === 'enviado');
+
 
   useEffect(() => {
     setDefaultDateFilter();
   }, []);
 
   const setDefaultDateFilter = () => {
-    const now = new Date();
-    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-    const firstDayStr = firstDay.toISOString().split('T')[0];
+    const firstDayStr = firstCadastroMonthDay();
     setDataInicio(firstDayStr);
     setDataInicioAplicada(firstDayStr);
   };
 
-  const contarPessoas = (cadastros: Cadastro[]) => {
-    return cadastros.reduce((total, cadastro) => {
-      const dependentesArray = Array.isArray(cadastro.dependentes) ? cadastro.dependentes : [];
-      return total + 1 + dependentesArray.length;
-    }, 0);
-  };
 
   const handleAplicarFiltros = () => {
     setTipoBuscaAplicada(tipoBusca);
@@ -75,76 +81,11 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
     setDataInicioAplicada(dataInicio);
     setDataFimAplicada(dataFim);
     setTipoFiltroAplicado(tipoFiltro);
-    setCurrentPage(1);
   };
 
-  if (profile?.role === 'SUPERVISOR') {
-    return <CadastrosSupervisorView cadastros={cadastros} statusFilter="enviado" />;
-  }
-
-  if (profile?.role === 'GERENTE') {
-    return <CadastrosGerenteView cadastros={cadastros} statusFilter="enviado" />;
-  }
 
   // Total apenas com filtro de data (para o denominador do contador)
-  const cadastrosPorPeriodo = useMemo(() => {
-    return completos.filter((cadastro) => {
-      const dataEnvio = cadastro.data_envio ? new Date(cadastro.data_envio) : new Date(cadastro.updated_at);
-      const matchDataInicio = !dataInicioAplicada || dataEnvio >= new Date(dataInicioAplicada);
-      const matchDataFim = !dataFimAplicada || dataEnvio <= new Date(dataFimAplicada + 'T23:59:59');
-      return matchDataInicio && matchDataFim;
-    });
-  }, [completos, dataInicioAplicada, dataFimAplicada]);
-
-  const cadastrosFiltrados = useMemo(() => {
-    return completos.filter((cadastro) => {
-      let matchBusca = true;
-
-      if (tipoBuscaAplicada === 'associado') {
-        if (buscaNomeAplicada || buscaCPFAplicada) {
-          const nomeLower = buscaNomeAplicada.toLowerCase().trim();
-          const cpfNumeros = buscaCPFAplicada.replace(/\D/g, '');
-
-          let matchNome = !buscaNomeAplicada || cadastro.nome?.toLowerCase().includes(nomeLower) || false;
-          let matchCPF = !buscaCPFAplicada || (cadastro.cpf && cadastro.cpf.includes(cpfNumeros)) || false;
-
-          matchBusca = matchNome && matchCPF;
-
-          if (!matchBusca && cadastro.dependentes) {
-            const dependentesArray = Array.isArray(cadastro.dependentes) ? cadastro.dependentes : [];
-            matchBusca = dependentesArray.some((dep: any) => {
-              const matchDepNome = !buscaNomeAplicada || dep.nome?.toLowerCase().includes(nomeLower) || false;
-              const matchDepCPF = !buscaCPFAplicada || (dep.cpf && dep.cpf.replace(/\D/g, '').includes(cpfNumeros)) || false;
-              return matchDepNome && matchDepCPF;
-            });
-          }
-        }
-      } else {
-        if (buscaNomeAplicada || buscaCNPJAplicada || buscaCodigoAplicada) {
-          const nomeLower = buscaNomeAplicada.toLowerCase().trim();
-          const cnpjNumeros = buscaCNPJAplicada.replace(/\D/g, '');
-          const codigoStr = buscaCodigoAplicada.trim();
-
-          const matchNome = !buscaNomeAplicada || cadastro.empresa_nome?.toLowerCase().includes(nomeLower) || false;
-          const matchCNPJ = !buscaCNPJAplicada || cadastro.empresa_cnpj?.replace(/\D/g, '').includes(cnpjNumeros) || false;
-          const matchCodigo = !buscaCodigoAplicada || (cadastro.empresa_codigo && cadastro.empresa_codigo.toString().includes(codigoStr)) || false;
-
-          matchBusca = matchNome && matchCNPJ && matchCodigo;
-        }
-      }
-
-      const dataEnvio = cadastro.data_envio ? new Date(cadastro.data_envio) : new Date(cadastro.updated_at);
-      const matchDataInicio = !dataInicioAplicada || dataEnvio >= new Date(dataInicioAplicada);
-      const matchDataFim = !dataFimAplicada || dataEnvio <= new Date(dataFimAplicada + 'T23:59:59');
-
-      let matchTipo = true;
-      if (tipoFiltroAplicado !== 'todos') {
-        matchTipo = cadastro.tipo_cadastro === tipoFiltroAplicado;
-      }
-
-      return matchBusca && matchDataInicio && matchDataFim && matchTipo;
-    });
-  }, [completos, tipoBuscaAplicada, buscaNomeAplicada, buscaCPFAplicada, buscaCNPJAplicada, buscaCodigoAplicada, dataInicioAplicada, dataFimAplicada, tipoFiltroAplicado]);
+  const cadastrosFiltrados = cadastros;
 
   const empresasGrouped: EmpresaGroup[] = useMemo(() => {
     const cadastrosMap = new Map<string, Cadastro[]>();
@@ -158,7 +99,7 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
     });
 
     const groups: EmpresaGroup[] = [];
-    cadastrosMap.forEach((cads, key) => {
+    cadastrosMap.forEach((cads) => {
       const firstCadastro = cads[0];
       groups.push({
         empresaId: firstCadastro.empresa_id,
@@ -175,42 +116,8 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
     });
   }, [cadastrosFiltrados]);
 
-  const totalPages = Math.ceil(empresasGrouped.length / ITEMS_PER_PAGE);
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-  const endIndex = startIndex + ITEMS_PER_PAGE;
-  const empresasPaginadas = empresasGrouped.slice(startIndex, endIndex);
+  const empresasPaginadas = empresasGrouped;
 
-  // Calcular quais páginas mostrar (máximo 10 páginas visíveis)
-  const getVisiblePages = () => {
-    const maxVisible = 10;
-    if (totalPages <= maxVisible) {
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    }
-
-    const halfVisible = Math.floor(maxVisible / 2);
-    let startPage = Math.max(1, currentPage - halfVisible);
-    let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-
-    // Ajustar se chegou no fim
-    if (endPage - startPage < maxVisible - 1) {
-      startPage = Math.max(1, endPage - maxVisible + 1);
-    }
-
-    return Array.from({ length: endPage - startPage + 1 }, (_, i) => startPage + i);
-  };
-
-  const visiblePages = getVisiblePages();
-
-  if (completos.length === 0) {
-    return (
-      <div className="vm-cadastro-card rounded-3xl p-12">
-        <div className="text-center">
-          <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">Nenhum atendimento completo</p>
-        </div>
-      </div>
-    );
-  }
 
   const limparFiltros = () => {
     setTipoBusca('associado');
@@ -229,7 +136,6 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
     setDataFimAplicada('');
     setTipoFiltro('todos');
     setTipoFiltroAplicado('todos');
-    setCurrentPage(1);
     setDefaultDateFilter();
   };
 
@@ -391,12 +297,18 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
           </Button>
 
           <div className="vm-muted-text text-sm">
-            Mostrando {cadastrosFiltrados.length} de {cadastrosPorPeriodo.length} {cadastrosPorPeriodo.length === 1 ? 'cadastro' : 'cadastros'}
+            Nesta pagina: {cadastrosFiltrados.length}
           </div>
         </div>
       </div>
 
-      {cadastrosFiltrados.length === 0 ? (
+      <CadastroPageControls page={page} />
+      {detailError && <p role="alert" className="text-red-600">{detailError}</p>}
+      {page.loading || page.error ? null : profile?.role === 'SUPERVISOR' ? (
+        <CadastrosSupervisorView cadastros={cadastros} statusFilter="enviado" />
+      ) : profile?.role === 'GERENTE' ? (
+        <CadastrosGerenteView cadastros={cadastros} statusFilter="enviado" />
+      ) : cadastrosFiltrados.length === 0 ? (
         <div className="vm-cadastro-card rounded-3xl p-12">
           <div className="text-center">
             <Search className="w-12 h-12 text-slate-300 mx-auto mb-3" />
@@ -453,7 +365,7 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
                             </p>
                           </div>
                           <button
-                            onClick={() => setViewDetails(cadastro)}
+                            onClick={() => void openDetail(cadastro, setViewDetails)}
                             className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors flex-shrink-0 ml-2"
                             title="Ver detalhes"
                           >
@@ -468,69 +380,6 @@ export function CadastrosCompletosList({ cadastros }: CadastrosCompletosListProp
             })}
           </div>
 
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-4 mt-6">
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="vm-glass-secondary rounded-lg p-2 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-
-              <div className="flex items-center gap-2">
-                {visiblePages[0] > 1 && (
-                  <>
-                    <button
-                      onClick={() => setCurrentPage(1)}
-                      className="vm-glass-secondary rounded-lg px-3 py-1.5 text-sm font-medium"
-                    >
-                      1
-                    </button>
-                    {visiblePages[0] > 2 && (
-                      <span className="text-slate-400 px-2">...</span>
-                    )}
-                  </>
-                )}
-
-                {visiblePages.map((page) => (
-                  <button
-                    key={page}
-                    onClick={() => setCurrentPage(page)}
-                    className={`px-3 py-1.5 rounded-lg font-medium text-sm transition-colors ${
-                      currentPage === page
-                        ? 'bg-emerald-600 text-white'
-                        : 'vm-glass-secondary'
-                    }`}
-                  >
-                    {page}
-                  </button>
-                ))}
-
-                {visiblePages[visiblePages.length - 1] < totalPages && (
-                  <>
-                    {visiblePages[visiblePages.length - 1] < totalPages - 1 && (
-                      <span className="text-slate-400 px-2">...</span>
-                    )}
-                    <button
-                      onClick={() => setCurrentPage(totalPages)}
-                      className="vm-glass-secondary rounded-lg px-3 py-1.5 text-sm font-medium"
-                    >
-                      {totalPages}
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <button
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className="vm-glass-secondary rounded-lg p-2 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-          )}
         </>
       )}
 

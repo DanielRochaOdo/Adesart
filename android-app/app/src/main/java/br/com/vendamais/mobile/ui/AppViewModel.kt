@@ -9,6 +9,7 @@ import br.com.vendamais.mobile.AppConfig
 import br.com.vendamais.mobile.data.auth.SavedSession
 import br.com.vendamais.mobile.data.auth.SessionStore
 import br.com.vendamais.mobile.data.auth.SupabaseAuthService
+import br.com.vendamais.mobile.data.models.CadastroListFilter
 import br.com.vendamais.mobile.data.models.AdminTeam
 import br.com.vendamais.mobile.data.models.AdminUser
 import br.com.vendamais.mobile.data.models.ApiLogDetail
@@ -195,6 +196,12 @@ data class AppUiState(
     val cadastroStats: CadastroStats = CadastroStats(),
     val cadastros: List<CadastroResumo> = emptyList(),
     val cadastrosLoading: Boolean = false,
+    val cadastroListFilter: CadastroListFilter = CadastroListFilter(),
+    val cadastroPageNumber: Int = 1,
+    val cadastroHasMore: Boolean = false,
+    val cadastroFilteredCount: Long? = null,
+    val cadastroCountError: String? = null,
+    val cadastroStatsAvailable: Boolean = false,
     val cadastrosLoaded: Boolean = false,
     val cadastrosError: String? = null,
     val dashboardCadastros: List<DashboardCadastro> = emptyList(),
@@ -267,6 +274,11 @@ class AppViewModel(
 ) : ViewModel() {
     private val logTag = "VendaMaisApp"
     private var appVisible = false
+    private var cadastroPageCursor: JsonObject? = null
+    private var cadastroNextCursor: JsonObject? = null
+    private val cadastroPreviousCursors = mutableListOf<JsonObject?>()
+    private var cadastroCountJob: Job? = null
+    private var cadastroStatsJob: Job? = null
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
@@ -300,6 +312,11 @@ class AppViewModel(
                 }
                 if (session != null) {
                     inMemorySessionActive = false
+                }
+                if (currentSession?.userId != session?.userId) {
+                    cadastroPageCursor = null
+                    cadastroNextCursor = null
+                    cadastroPreviousCursors.clear()
                 }
                 currentSession = session
                 if (session == null) {
@@ -600,8 +617,11 @@ class AppViewModel(
         }
 
         if (tab in setOf(CadastroAreaTab.INCOMPLETOS, CadastroAreaTab.COMPLETOS)) {
+            val status = if (tab == CadastroAreaTab.COMPLETOS) "enviados" else "pendentes"
+            applyCadastroListFilter(_uiState.value.cadastroListFilter.copy(status = status))
             ensureCadastroResourcesLoaded()
         }
+        updateCadastrosSyncState()
         if (tab == CadastroAreaTab.LINK_PENDENCIAS) {
             loadLinkPendencias()
         }
@@ -1301,17 +1321,7 @@ class AppViewModel(
                             pendingCadastroActionLoading = false,
                         )
                     }
-                    viewModelScope.launch refreshDraftList@{
-                        val refreshSession = runCatching { ensureFreshSession(session) }.getOrNull()
-                            ?: return@refreshDraftList
-                        runCatching {
-                            withContext(Dispatchers.IO) { repository.fetchCadastros(refreshSession) }
-                        }.onSuccess { refreshed ->
-                            _uiState.update { current -> current.copy(cadastros = refreshed) }
-                        }.onFailure {
-                            Log.w(logTag, "Rascunho criado; refresh da lista ficou para a proxima sincronizacao", it)
-                        }
-                    }
+                    reloadCadastros(invalidate = true)
                     if (warning.contains("Limite mensal da Lemmit atingido", ignoreCase = true)) {
                         resolveCadastroOverlay(
                             CadastroModalSignal(
@@ -1469,10 +1479,9 @@ class AppViewModel(
         if (fromLocalByCpf != null) return fromLocalByCpf
 
         val refreshed = runCatching {
-            withContext(Dispatchers.IO) { repository.fetchCadastros(session) }
+            withContext(Dispatchers.IO) { repository.exportCadastros(session, CadastroListFilter(cpf = cpf.filter(Char::isDigit), inicio = "")) }
         }.getOrNull() ?: return null
 
-        _uiState.update { it.copy(cadastros = refreshed) }
 
         val fromRemoteById = preferredCadastroId
             ?.takeIf { it.isNotBlank() }
@@ -3339,20 +3348,8 @@ class AppViewModel(
             cadastroId = id,
             motivoExclusao = motivoExclusao,
         )
-        val cadastrosAtualizados = runCatching { repository.fetchCadastros(activeSession) }
-            .getOrElse {
-                Log.w(logTag, "Falha ao atualizar lista apos exclusao, removendo localmente", it)
-                _uiState.value.cadastros.filterNot { cadastro -> cadastro.id == id }
-            }
-        val statsAtualizadas = runCatching { repository.fetchCadastroStats(activeSession) }
-            .getOrDefault(_uiState.value.cadastroStats)
-        _uiState.update {
-            it.copy(
-                selectedCadastro = null,
-                cadastros = cadastrosAtualizados,
-                cadastroStats = statsAtualizadas,
-            )
-        }
+        _uiState.update { it.copy(selectedCadastro = null) }
+        reloadCadastros(invalidate = true)
     }
 
     suspend fun uploadTempFile(
@@ -3493,8 +3490,7 @@ class AppViewModel(
             keepCadastroId = keepCadastroId,
             erpResponse = erpResponse,
         )
-        val cadastrosAtualizados = repository.fetchCadastros(activeSession)
-        _uiState.update { it.copy(cadastros = cadastrosAtualizados) }
+        reloadCadastros(invalidate = true)
     }
 
     suspend fun uploadDependenteDocumento(
@@ -3690,7 +3686,6 @@ class AppViewModel(
                 profile = critical.profile,
                 team = critical.team,
                 systemOverview = critical.systemOverview,
-                cadastroStats = critical.cadastroStats,
                 cadastrosLoading = false,
                 configurationMissing = !AppConfig.isConfigured(),
                 errorMessage = errorMessage,
@@ -3708,7 +3703,6 @@ class AppViewModel(
                         profile = critical.profile,
                         team = critical.team,
                         systemOverview = critical.systemOverview,
-                        cadastroStats = critical.cadastroStats,
                     )
                 }
                 prefetchCadastroSupport(session, critical.profile, force = true)
@@ -3763,13 +3757,19 @@ class AppViewModel(
 
     /** Leitura independente: nunca modifica o resultado de uma escrita confirmada. */
     fun reloadCadastros(invalidate: Boolean = false) {
-        if (!appVisible) {
+        if (!appVisible || _uiState.value.activeTab != MainTab.CADASTROS ||
+            _uiState.value.cadastroTab !in setOf(CadastroAreaTab.INCOMPLETOS, CadastroAreaTab.COMPLETOS)) {
             if (invalidate) {
                 _uiState.update { it.copy(cadastros = emptyList(), cadastrosLoaded = false) }
             }
             return
         }
         val session = currentSession ?: return
+        val expectedStatus = if (_uiState.value.cadastroFiltro == CadastroFiltro.ENVIADOS) "enviados" else "pendentes"
+        if (_uiState.value.cadastroListFilter.status != expectedStatus) {
+            applyCadastroListFilter(_uiState.value.cadastroListFilter.copy(status = expectedStatus))
+            return
+        }
         if (!invalidate && cadastrosLoadJob?.isActive == true) return
         // Cancela somente leituras. Um snapshot iniciado antes de uma gravacao
         // nao pode sobrescrever a lista recarregada depois dela.
@@ -3781,18 +3781,18 @@ class AppViewModel(
                 cadastrosLoading = true,
             )
         }
+        if (invalidate || _uiState.value.cadastroFilteredCount == null) refreshCadastroCounts()
         cadastrosLoadJob = viewModelScope.launch {
             try {
                 val activeSession = ensureFreshSession(session)
-                val (cadastros, stats) = coroutineScope {
-                    val list = async { repository.fetchCadastros(activeSession) }
-                    val counts = async { repository.fetchCadastroStats(activeSession) }
-                    list.await() to counts.await()
-                }
+                val startedAt = System.nanoTime()
+                val page = repository.fetchCadastrosPage(activeSession, _uiState.value.cadastroListFilter, cadastroPageCursor)
+                cadastroNextCursor = page.nextCursor
+                Log.i(logTag, "Pagina cadastros carregada: registros=${page.items.size}; elapsed_ms=${(System.nanoTime()-startedAt)/1_000_000}")
                 _uiState.update {
                     it.copy(
-                        cadastros = cadastros,
-                        cadastroStats = stats,
+                        cadastros = page.items,
+                        cadastroHasMore = page.hasMore,
                         cadastrosLoading = false,
                         cadastrosLoaded = true,
                         cadastrosError = null,
@@ -3815,6 +3815,63 @@ class AppViewModel(
         }
     }
 
+    fun applyCadastroListFilter(filter: CadastroListFilter) {
+        cadastroPageCursor = null
+        cadastroNextCursor = null
+        cadastroPreviousCursors.clear()
+        _uiState.update { it.copy(cadastroListFilter = filter, cadastroPageNumber = 1, cadastroFilteredCount = null, cadastroCountError = null) }
+        reloadCadastros(invalidate = true)
+    }
+
+    private fun refreshCadastroCounts() {
+        val filter = _uiState.value.cadastroListFilter
+        _uiState.update { it.copy(cadastroFilteredCount = null, cadastroCountError = null, cadastroStatsAvailable = false) }
+        cadastroCountJob?.cancel()
+        val session = currentSession ?: return
+        cadastroStatsJob?.cancel()
+        cadastroStatsJob = viewModelScope.launch {
+            try {
+                val stats = repository.fetchCadastroStats(ensureFreshSession(session))
+                _uiState.update { it.copy(cadastroStats = stats, cadastroStatsAvailable = true) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.e(logTag, "Falha nos contadores globais", error)
+                _uiState.update { it.copy(cadastroStatsAvailable = false, cadastroCountError = "Contadores indisponiveis.") }
+            }
+        }
+        cadastroCountJob = viewModelScope.launch {
+            try {
+                val count = repository.countCadastros(ensureFreshSession(session), filter)
+                _uiState.update { it.copy(cadastroFilteredCount = count) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.e(logTag, "Falha no contador filtrado de cadastros", error)
+                _uiState.update { it.copy(cadastroFilteredCount = null, cadastroCountError = "Nao foi possivel carregar o total dos filtros.") }
+            }
+        }
+    }
+
+    fun nextCadastroPage() {
+        if (_uiState.value.cadastrosLoading || !_uiState.value.cadastroHasMore) return
+        val next = cadastroNextCursor ?: return
+        cadastroPreviousCursors.add(cadastroPageCursor)
+        cadastroPageCursor = next
+        _uiState.update { it.copy(cadastroPageNumber = it.cadastroPageNumber + 1) }
+        reloadCadastros(invalidate = true)
+    }
+
+    fun previousCadastroPage() {
+        if (_uiState.value.cadastrosLoading || cadastroPreviousCursors.isEmpty()) return
+        cadastroPageCursor = cadastroPreviousCursors.removeAt(cadastroPreviousCursors.lastIndex)
+        _uiState.update { it.copy(cadastroPageNumber = it.cadastroPageNumber - 1) }
+        reloadCadastros(invalidate = true)
+    }
+
+    suspend fun exportFilteredCadastros(): List<CadastroResumo> {
+        val session = requireNotNull(currentSession) { "Sessao indisponivel" }
+        return repository.exportCadastros(ensureFreshSession(session), _uiState.value.cadastroListFilter)
+    }
+
     fun setAppVisible(visible: Boolean) {
         if (appVisible == visible) return
         appVisible = visible
@@ -3826,7 +3883,8 @@ class AppViewModel(
         val shouldSync =
             appVisible && currentSession != null &&
                 _uiState.value.isAuthenticated &&
-                _uiState.value.activeTab == MainTab.CADASTROS
+                _uiState.value.activeTab == MainTab.CADASTROS &&
+                _uiState.value.cadastroTab in setOf(CadastroAreaTab.INCOMPLETOS, CadastroAreaTab.COMPLETOS)
         if (shouldSync) {
             startCadastrosAutoSync()
         } else {
@@ -3849,7 +3907,16 @@ class AppViewModel(
         cadastrosSyncJob = null
         cadastrosLoadJob?.cancel()
         cadastrosLoadJob = null
-        _uiState.update { it.copy(cadastrosLoading = false) }
+        cadastroCountJob?.cancel()
+        cadastroCountJob = null
+        cadastroStatsJob?.cancel()
+        cadastroStatsJob = null
+        _uiState.update { it.copy(cadastrosLoading = false, cadastroFilteredCount = null, cadastroStatsAvailable = false) }
+        if (currentSession == null) {
+            cadastroPageCursor = null
+            cadastroNextCursor = null
+            cadastroPreviousCursors.clear()
+        }
     }
 
     private fun ensureAdminResourcesLoaded(force: Boolean = false) {
@@ -3953,11 +4020,6 @@ class AppViewModel(
 
         return coroutineScope {
             val teamDeferred = async { profile.teamId?.let { repository.fetchTeam(activeSession, it) } }
-            val statsDeferred = async {
-                runCatching { repository.fetchCadastroStats(activeSession) }
-                    .recoverCatching { repository.fetchCadastroStatsFromCache(activeSession) }
-                    .getOrDefault(CadastroStats())
-            }
             val overviewDeferred = async {
                 if (profile.role in setOf("ADMINISTRADOR", "ADMIN", "GERENTE", "GESTOR")) {
                     repository.fetchSystemOverview(activeSession)
@@ -3970,7 +4032,6 @@ class AppViewModel(
                 profile = profile,
                 team = teamDeferred.await(),
                 systemOverview = overviewDeferred.await(),
-                cadastroStats = statsDeferred.await(),
             )
         }
     }
@@ -4029,11 +4090,6 @@ class AppViewModel(
         }
     }
 
-    private suspend fun loadCadastros(session: SavedSession): List<CadastroResumo> {
-        val activeSession = ensureFreshSession(session)
-        return repository.fetchCadastros(activeSession)
-    }
-
     private suspend fun loadAdminData(session: SavedSession): AdminData {
         val activeSession = ensureFreshSession(session)
         return coroutineScope {
@@ -4054,7 +4110,6 @@ class AppViewModel(
             profile = profile,
             team = team,
             systemOverview = SystemOverview(),
-            cadastroStats = CadastroStats(),
         )
     }
 
@@ -4323,7 +4378,6 @@ private data class CriticalSessionData(
     val profile: MobileProfile,
     val team: MobileTeam?,
     val systemOverview: SystemOverview,
-    val cadastroStats: CadastroStats,
 )
 
 private data class LinkWorkspaceData(

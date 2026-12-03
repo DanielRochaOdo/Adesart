@@ -1,3 +1,4 @@
+import { readCadastroDetail } from '../../hooks/useCadastroPage';
 import { useState, useMemo, useEffect } from 'react';
 import { Users, Building2, ChevronDown, ChevronRight, Ban, Eye, CheckCircle2, Briefcase } from 'lucide-react';
 import { Cadastro } from '../../hooks/useCadastros';
@@ -42,6 +43,10 @@ export function CadastrosGerenteView({ cadastros, onSelect, statusFilter }: Prop
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
   const [expandedEmpresas, setExpandedEmpresas] = useState<Set<string>>(new Set());
   const [viewERPData, setViewERPData] = useState<Cadastro | null>(null);
+  const showERPDetails = async (cadastro: Cadastro) => {
+    try { setViewERPData(await readCadastroDetail(cadastro.id)); }
+    catch (error) { console.error('[cadastros.detail]', error); alert('Nao foi possivel carregar os detalhes.'); }
+  };
 
   useEffect(() => {
     const fetchData = async () => {
@@ -286,7 +291,7 @@ export function CadastrosGerenteView({ cadastros, onSelect, statusFilter }: Prop
                                     <div className="border-t border-slate-200 p-2 space-y-2 bg-slate-50">
                                       {empresa.cadastros.map((cadastro) => {
                                         const isBlocked = !!cadastro.motivo_bloqueio;
-                                        const hasERPData = cadastro.erp_dados_associado && Object.keys(cadastro.erp_dados_associado as object).length > 0;
+                                        const hasERPData = cadastro.has_erp_data === true;
 
                                         return (
                                           <div
@@ -330,7 +335,7 @@ export function CadastrosGerenteView({ cadastros, onSelect, statusFilter }: Prop
                                               <div className="flex-shrink-0 flex gap-1">
                                                 {hasERPData && (
                                                   <button
-                                                    onClick={() => setViewERPData(cadastro)}
+                                                    onClick={() => void showERPDetails(cadastro)}
                                                     className="p-1 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors"
                                                     title="Ver dados do ERP"
                                                   >
