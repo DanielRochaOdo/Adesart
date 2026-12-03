@@ -115,7 +115,12 @@ try {
     Write-Host "GitHub Actions run: $runId" -ForegroundColor Green
     & gh run watch $runId -R $Repository --exit-status
     if ($LASTEXITCODE -ne 0) {
-        throw "Publicacao iOS falhou. Execute: gh run view $runId -R $Repository --log-failed"
+        Write-Host 'Detalhes e anotacoes do GitHub Actions:' -ForegroundColor Yellow
+        & gh run view $runId -R $Repository
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Nao foi possivel consultar as anotacoes da execucao $runId."
+        }
+        throw "Publicacao iOS falhou. Consulte: https://github.com/$Repository/actions/runs/$runId . Se houve etapas executadas, consulte os logs: gh run view $runId -R $Repository --log-failed"
     }
 
     if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {

@@ -26,7 +26,8 @@ jobs:
           ./gradlew :app:assembleStandardDebug
 
   ios:
-    runs-on: macos-latest
+    # Keep iOS validation on the same runner pool as the App Store release.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

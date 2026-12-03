@@ -60,6 +60,10 @@ O workflow:
 
 O upload do IPA nao elimina as etapas obrigatorias da Apple. O build ainda precisa ser processado e, quando aplicavel, associado a uma versao e submetido ao App Review antes de ficar publico.
 
+Os tres jobs iOS (paridade, geracao de IPA e App Store) usam explicitamente `macos-26-intel`. Em 02 e 03/12/2026, o pool ARM64 selecionado por `macos-latest` cancelou repetidamente os jobs apos 15 minutos sem atribuir um runner. A escolha de Intel e fixa, sem fallback ou retry automatico; ela evita depender desse pool ARM64, mas nao garante disponibilidade do provedor.
+
+Em caso de falha, o script exibe o resumo e as anotacoes do GitHub Actions. Se nenhuma etapa iniciou, `--log-failed` pode nao retornar nada: consulte `gh run view <run-id> -R DanielRochaOdo/Adesart` para ver falhas de alocacao do runner. Se a falha ocorrer na Apple, verifique a etapa e a mensagem original; contratos pendentes devem ser revisados e aceitos pelo titular da conta antes de novos envios. Reexecutar a mesma tag usa o workflow daquele commit; uma mudanca no runner exige uma nova tag apontando para o commit corrigido.
+
 Requer os GitHub Secrets de assinatura ja usados pelo build:
 
 - `IOS_APPSTORE_CERTIFICATE_P12_BASE64`

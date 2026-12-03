@@ -12,7 +12,8 @@ permissions:
 jobs:
   release:
     name: Build + App Store Connect
-    runs-on: macos-latest
+    # Pin the Intel pool: macos-latest uses ARM64 runners with recurring capacity failures.
+    runs-on: macos-26-intel
     env:
       IOS_BUNDLE_ID: br.com.vendamais.mobile
       IOS_EXPORT_METHOD: app-store-connect

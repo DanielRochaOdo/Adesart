@@ -169,7 +169,8 @@ jobs:
   ios:
     name: IPA
     needs: metadata
-    runs-on: macos-latest
+    # Keep the iOS build on the same runner pool as the App Store release.
+    runs-on: macos-26-intel
     env:
       VENDA_VERSION_NAME: ${{ needs.metadata.outputs.version_name }}
       VENDA_VERSION_CODE: ${{ needs.metadata.outputs.version_code }}
