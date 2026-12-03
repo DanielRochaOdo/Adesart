@@ -19,6 +19,7 @@ import { ERP_MAX_FILE_SIZE, uploadToStorage, UploadedFile, validateFile } from '
 import { compressFileForErp } from '../../utils/compressErpFile';
 import { clearDraft, loadDraft, saveBeforeFilePicker, saveDraft } from '../../utils/draftStorage';
 import { refreshLinkPendingReadiness } from '../../lib/linkPending';
+import { cadastroSendResult } from '../../lib/cadastroSendResult';
 
 interface CadastroModalProps {
   cadastro: Cadastro;
@@ -57,6 +58,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [erpCompletion, setErpCompletion] = useState<ReturnType<typeof cadastroSendResult> | null>(null);
   const [loadingCEP, setLoadingCEP] = useState(false);
   const [loadingPlanos, setLoadingPlanos] = useState(true);
   const [cadastroFresh, setCadastroFresh] = useState<Cadastro | null>(null);
@@ -983,23 +985,15 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
       );
 
       const result = await enviarParaERP(cadastroAtual.id, payload);
-
-      if (arquivo) {
-        const attachmentQueue = result?.attachmentQueue;
-        if (attachmentQueue?.queued !== true && attachmentQueue?.already_processed !== true) {
-          console.warn(
-            '[CadastroModal] ERP confirmou o cadastro, mas o anexo ainda depende de processamento na fila.',
-            attachmentQueue,
-          );
-        }
-      }
-
-      setSuccess('Cadastro enviado com sucesso! Arquivo em fila de envio ao ERP.');
-      setTimeout(() => {
-        clearCadastroDraft();
-        onSuccess();
-        onClose();
-      }, 2000);
+      const completion = cadastroSendResult(cadastroAtual.id, result, Boolean(arquivo || cadastroAtual.arquivo_path));
+      if (!completion.complete) console.error('[CadastroModal] Conclusao parcial', {
+        cadastroId: cadastroAtual.id,
+        canonicalSync: result?.canonicalSync,
+        attachmentQueue: result?.attachmentQueue,
+        attachmentQueues: result?.attachmentQueues,
+      });
+      if (completion.persisted) clearCadastroDraft();
+      setErpCompletion(completion);
     } catch (err: any) {
       console.error('Error sending to ERP:', err);
 
@@ -1065,22 +1059,15 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
       );
 
       const result = await enviarParaERP(cadastroAtual.id, payload);
-
-      if (arquivo) {
-        const attachmentQueue = result?.attachmentQueue;
-        if (attachmentQueue?.queued !== true && attachmentQueue?.already_processed !== true) {
-          console.warn(
-            '[CadastroModal] Reenvio concluído; anexo ainda depende de processamento na fila pelo CPF principal.',
-            attachmentQueue,
-          );
-        }
-      }
-
-      setSuccess('Cadastro enviado com sucesso com o novo vendedor!');
-      setTimeout(() => {
-        onSuccess();
-        onClose();
-      }, 2000);
+      const completion = cadastroSendResult(cadastroAtual.id, result, Boolean(arquivo || cadastroAtual.arquivo_path));
+      if (!completion.complete) console.error('[CadastroModal] Conclusao parcial', {
+        cadastroId: cadastroAtual.id,
+        canonicalSync: result?.canonicalSync,
+        attachmentQueue: result?.attachmentQueue,
+        attachmentQueues: result?.attachmentQueues,
+      });
+      if (completion.persisted) clearCadastroDraft();
+      setErpCompletion(completion);
     } catch (err: any) {
       console.error('Error retrying with new vendedor:', err);
       setError(err instanceof Error ? err.message : 'Erro ao reenviar cadastro');
@@ -1251,6 +1238,18 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
             <p className="text-red-700 font-medium">Erro: Dados do cadastro nÃ£o disponÃ­veis</p>
             <Button onClick={onClose}>Fechar</Button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (erpCompletion) {
+    return (
+      <div className="vm-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="erp-completion-title" className="vm-glass-modal w-full max-w-lg rounded-2xl p-6 space-y-4">
+          <h2 id="erp-completion-title" className="vm-page-title text-xl font-bold">Resultado do envio</h2>
+          <p role="status" className={erpCompletion.complete ? 'text-emerald-700' : 'text-amber-700'}>{erpCompletion.message}</p>
+          <Button onClick={() => { onSuccess(); onClose(); }}>Fechar</Button>
         </div>
       </div>
     );

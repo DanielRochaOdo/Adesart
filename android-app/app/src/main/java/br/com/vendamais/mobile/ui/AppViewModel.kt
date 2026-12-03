@@ -74,12 +74,7 @@ import br.com.vendamais.mobile.data.remote.ResponsavelFinanceiroResumo
 import br.com.vendamais.mobile.data.remote.SupabaseRepository
 import br.com.vendamais.mobile.data.remote.UploadedTempFile
 import br.com.vendamais.mobile.util.ErpFileCompressor
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.header
-import io.ktor.serialization.kotlinx.json.json
+import br.com.vendamais.mobile.data.remote.createAndroidHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -199,6 +194,7 @@ data class AppUiState(
     val cadastros: List<CadastroResumo> = emptyList(),
     val cadastrosLoading: Boolean = false,
     val cadastrosLoaded: Boolean = false,
+    val cadastrosError: String? = null,
     val dashboardCadastros: List<DashboardCadastro> = emptyList(),
     val dashboardLoading: Boolean = false,
     val dashboardError: String? = null,
@@ -274,6 +270,7 @@ class AppViewModel(
     private var currentSession: SavedSession? = null
     private var inMemorySessionActive: Boolean = false
     private var cadastrosSyncJob: Job? = null
+    private var cadastrosLoadJob: Job? = null
     private var cadastroDraftSaveJob: Job? = null
     private var cadastroDraftSaveSeq: Long = 0L
     private val cadastrosSyncIntervalMs = 25_000L
@@ -1951,60 +1948,34 @@ class AppViewModel(
                 )
                 Log.i(
                     logTag,
-                    "[$sendTraceId] sendCadastroToErp finished originalCadastroId=$originalCadastroId targetCadastroId=$targetCadastroId statusAfterSend=${detalheAtualizado.status ?: "-"} arquivoPath=${arquivoPathFinalForSend.orEmpty()}",
+                    "[$sendTraceId] sendCadastroToErp finished originalCadastroId=$originalCadastroId targetCadastroId=$targetCadastroId persisted=${detalheAtualizado.persisted} attachmentQueued=${detalheAtualizado.attachmentQueued}",
                 )
-                if (!arquivoPathForSend.isNullOrBlank() && File(arquivoPathForSend).exists()) {
+                if (detalheAtualizado.persisted && detalheAtualizado.attachmentQueued &&
+                    !arquivoPathForSend.isNullOrBlank() && File(arquivoPathForSend).exists()) {
                     DraftAttachmentStorage.deleteDraftDirAfterSuccess(File(arquivoPathForSend).parentFile?.parentFile)
                 }
-                val successMessage = if (!arquivoPathFinalForSend.isNullOrBlank() || !arquivoPathForSend.isNullOrBlank()) {
-                    "Cadastro enviado com sucesso ao ERP. O documento sera sincronizado automaticamente."
-                } else {
-                    "Cadastro enviado com sucesso ao ERP."
-                }
-                detalheAtualizado to successMessage
-            }.onSuccess { (_, noticeMessage) ->
+                detalheAtualizado
+            }.onSuccess { resultado ->
                 Log.i(logTag, "[$sendTraceId] flowSuccess")
-                draftUxStateCache.clear(originalCadastroId)
+                if (resultado.persisted) draftUxStateCache.clear(originalCadastroId)
                 _uiState.update {
                     it.copy(
                         sendingCadastro = false,
                         selectedCadastro = null,
                         errorMessage = null,
-                        noticeMessage = noticeMessage,
+                        noticeMessage = resultado.message,
                         cadastroOverlay = null,
                         activeTab = MainTab.CADASTROS,
                         cadastroTab = if (cadastro.linkPendenciaId.isNullOrBlank()) {
-                            CadastroAreaTab.COMPLETOS
+                            if (resultado.persisted) CadastroAreaTab.COMPLETOS else CadastroAreaTab.INCOMPLETOS
                         } else {
                             CadastroAreaTab.LINK_PENDENCIAS
                         },
-                        cadastroFiltro = CadastroFiltro.ENVIADOS,
+                        cadastroFiltro = if (resultado.persisted) CadastroFiltro.ENVIADOS else CadastroFiltro.PENDENTES,
                     )
                 }
-                viewModelScope.launch refreshAfterSend@{
-                    val refreshSession = runCatching { ensureFreshSession(session) }.getOrNull()
-                        ?: return@refreshAfterSend
-                    val (cadastrosResult, statsResult) = coroutineScope {
-                        val cadastrosDeferred = async { runCatching { repository.fetchCadastros(refreshSession) } }
-                        val statsDeferred = async { runCatching { repository.fetchCadastroStats(refreshSession) } }
-                        cadastrosDeferred.await() to statsDeferred.await()
-                    }
-                    _uiState.update { current ->
-                        current.copy(
-                            cadastros = cadastrosResult.getOrElse {
-                                Log.w(logTag, "Envio concluido; falhou refresh da lista em background", it)
-                                current.cadastros
-                            },
-                            cadastroStats = statsResult.getOrElse {
-                                Log.w(logTag, "Envio concluido; falhou refresh das estatisticas em background", it)
-                                current.cadastroStats
-                            },
-                        )
-                    }
-                    if (!cadastro.linkPendenciaId.isNullOrBlank()) {
-                        loadLinkPendencias()
-                    }
-                }
+                reloadCadastros(invalidate = true)
+                if (!cadastro.linkPendenciaId.isNullOrBlank()) loadLinkPendencias()
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 Log.e(logTag, "[$sendTraceId] flowFailure", throwable)
@@ -2116,39 +2087,23 @@ class AppViewModel(
                         ?.takeIf { it.isNotBlank() },
                     flowContext = "retry_send",
                 )
-                val cadastrosResult = runCatching { repository.fetchCadastros(activeSession) }
-                val statsResult = runCatching { repository.fetchCadastroStats(activeSession) }
-                val notice = buildString {
-                    append("Cadastro reenviado com sucesso.")
-                    if (cadastrosResult.isFailure || statsResult.isFailure) {
-                        append(" Houve falha ao atualizar a listagem local, mas o reenvio foi concluido.")
-                    }
-                }
-                val cadastrosAtualizados = cadastrosResult.getOrElse {
-                    Log.w(logTag, "Reenvio concluido, mas falhou ao atualizar lista de cadastros", it)
-                    _uiState.value.cadastros
-                }
-                val statsAtualizadas = statsResult.getOrElse {
-                    Log.w(logTag, "Reenvio concluido, mas falhou ao atualizar estatisticas", it)
-                    _uiState.value.cadastroStats
-                }
-                Triple(detalheAtualizado, cadastrosAtualizados, statsAtualizadas) to notice
-            }.onSuccess { (payload, noticeMessage) ->
-                val (_, cadastrosAtualizados, statsAtualizadas) = payload
+                detalheAtualizado
+            }.onSuccess { resultado ->
                 dismissCadastroOverlay()
                 _uiState.update {
                     it.copy(
                         sendingCadastro = false,
                         selectedCadastro = null,
-                        cadastros = cadastrosAtualizados,
-                        cadastroStats = statsAtualizadas,
-                        noticeMessage = noticeMessage,
+                        noticeMessage = resultado.message,
+                        errorMessage = null,
                         activeTab = MainTab.CADASTROS,
-                        cadastroTab = CadastroAreaTab.COMPLETOS,
-                        cadastroFiltro = CadastroFiltro.ENVIADOS,
+                        cadastroTab = if (resultado.persisted) CadastroAreaTab.COMPLETOS else CadastroAreaTab.INCOMPLETOS,
+                        cadastroFiltro = if (resultado.persisted) CadastroFiltro.ENVIADOS else CadastroFiltro.PENDENTES,
                     )
                 }
+                reloadCadastros(invalidate = true)
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 Log.e(logTag, "Falha ao reenviar cadastro com vendedor ajustado", throwable)
                 val erpError = CadastroApiErrorMapper.mapErpError(throwable.message)
                 if (erpError != null) {
@@ -3259,16 +3214,17 @@ class AppViewModel(
             cadastroDraftSaveJob?.join()
             val updated = workflowRepository.updateCadastro(activeSession, id, payloadPersistencia)
             draftUxStateCache.save(id, payloadPersistencia)
-            val cadastrosAtualizados = repository.fetchCadastros(activeSession)
             _uiState.update {
                 it.copy(
                     selectedCadastro = updated,
-                    cadastros = cadastrosAtualizados,
                 )
             }
+            // O PATCH com representation ja confirmou a gravacao. A leitura da
+            // listagem nao pertence a esta transacao e nao pode interromper o ERP.
+            reloadCadastros(invalidate = true)
             Log.i(
                 "CadastroDraftTrace",
-                "CLOSE_SAVE_OK trace=$traceId id=$id selectedUpdated=${_uiState.value.selectedCadastro?.id == id} listReloaded=${cadastrosAtualizados.isNotEmpty()}",
+                "CLOSE_SAVE_OK trace=$traceId id=$id selectedUpdated=${_uiState.value.selectedCadastro?.id == id}",
             )
             updated
         }.getOrElse { throwable ->
@@ -3289,22 +3245,22 @@ class AppViewModel(
             val created = workflowRepository.createCadastroDraft(activeSession, profile, payload)
             // O ID persistido é a confirmação da criação. Uma falha de refresh
             // não pode fazer o Android criar outro rascunho e outra operação.
-            val cadastrosAtualizados = runCatching { repository.fetchCadastros(activeSession) }.getOrNull()
-            val statsAtualizadas = runCatching { repository.fetchCadastroStats(activeSession) }.getOrNull()
             _uiState.update {
                 it.copy(
                     selectedCadastro = created,
-                    cadastros = cadastrosAtualizados ?: it.cadastros,
-                    cadastroStats = statsAtualizadas ?: it.cadastroStats,
                 )
             }
+            reloadCadastros(invalidate = true)
             created
         }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.e(logTag, "Falha ao criar rascunho de cadastro", throwable)
             throw IllegalStateException(
                 mapCadastroFlowErrorMessage(
                     throwable.message,
                     "Falha ao criar cadastro.",
                 ),
+                throwable,
             )
         }
     }
@@ -3798,27 +3754,54 @@ class AppViewModel(
         }
 
         if (force || !_uiState.value.cadastrosLoaded) {
-            viewModelScope.launch {
-                _uiState.update { it.copy(cadastrosLoading = true, errorMessage = null) }
-                runCatching { withContext(Dispatchers.IO) { loadCadastros(session) } }
-                    .onSuccess { cadastros ->
-                        _uiState.update {
-                            it.copy(
-                                cadastros = cadastros,
-                                cadastrosLoading = false,
-                                cadastrosLoaded = true,
-                            )
-                        }
-                    }
-                    .onFailure { throwable ->
-                        Log.e(logTag, "Falha ao carregar lista de cadastros", throwable)
-                        _uiState.update {
-                            it.copy(
-                                cadastrosLoading = false,
-                                errorMessage = throwable.message ?: "Falha ao carregar cadastros.",
-                            )
-                        }
-                    }
+            reloadCadastros(invalidate = force)
+        }
+    }
+
+    /** Leitura independente: nunca modifica o resultado de uma escrita confirmada. */
+    fun reloadCadastros(invalidate: Boolean = false) {
+        val session = currentSession ?: return
+        if (!invalidate && cadastrosLoadJob?.isActive == true) return
+        // Cancela somente leituras. Um snapshot iniciado antes de uma gravacao
+        // nao pode sobrescrever a lista recarregada depois dela.
+        cadastrosLoadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                cadastros = if (invalidate) emptyList() else it.cadastros,
+                cadastrosLoaded = if (invalidate) false else it.cadastrosLoaded,
+                cadastrosLoading = true,
+            )
+        }
+        cadastrosLoadJob = viewModelScope.launch {
+            try {
+                val activeSession = ensureFreshSession(session)
+                val (cadastros, stats) = coroutineScope {
+                    val list = async { repository.fetchCadastros(activeSession) }
+                    val counts = async { repository.fetchCadastroStats(activeSession) }
+                    list.await() to counts.await()
+                }
+                _uiState.update {
+                    it.copy(
+                        cadastros = cadastros,
+                        cadastroStats = stats,
+                        cadastrosLoading = false,
+                        cadastrosLoaded = true,
+                        cadastrosError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.e(logTag, "Falha na leitura da lista/contadores; operacoes confirmadas preservadas", error)
+                _uiState.update {
+                    it.copy(
+                        cadastros = emptyList(),
+                        cadastrosLoading = false,
+                        cadastrosLoaded = false,
+                        cadastrosError = "Nao foi possivel atualizar a lista de cadastros. " +
+                            "As gravacoes ja confirmadas foram preservadas. " +
+                            mapCadastroFlowErrorMessage(error.message, "Falha de leitura."),
+                    )
+                }
             }
         }
     }
@@ -3839,10 +3822,7 @@ class AppViewModel(
         if (cadastrosSyncJob?.isActive == true) return
         cadastrosSyncJob = viewModelScope.launch {
             while (isActive) {
-                runCatching { syncCadastrosQuietly() }
-                    .onFailure { throwable ->
-                        Log.w(logTag, "Falha no auto-sync de cadastros", throwable)
-                    }
+                reloadCadastros()
                 delay(cadastrosSyncIntervalMs)
             }
         }
@@ -3851,28 +3831,8 @@ class AppViewModel(
     private fun stopCadastrosAutoSync() {
         cadastrosSyncJob?.cancel()
         cadastrosSyncJob = null
-    }
-
-    private suspend fun syncCadastrosQuietly() {
-        val session = currentSession ?: return
-        val activeSession = ensureFreshSession(session)
-        val cadastrosAtualizados = withContext(Dispatchers.IO) { repository.fetchCadastros(activeSession) }
-        val needsStatsRefresh = cadastrosAtualizados.size != _uiState.value.cadastros.size
-        val statsAtualizadas = if (needsStatsRefresh) {
-            runCatching { repository.fetchCadastroStats(activeSession) }.getOrNull()
-        } else {
-            null
-        }
-
-        _uiState.update { current ->
-            // This list can be a stale snapshot from a sync that started before a new
-            // draft was created. A background refresh must never dismiss the editor.
-            current.copy(
-                cadastros = cadastrosAtualizados,
-                cadastrosLoaded = true,
-                cadastroStats = statsAtualizadas ?: current.cadastroStats,
-            )
-        }
+        cadastrosLoadJob?.cancel()
+        cadastrosLoadJob = null
     }
 
     private fun ensureAdminResourcesLoaded(force: Boolean = false) {
@@ -4293,16 +4253,7 @@ class AppViewModel(
                 explicitNulls = false
                 coerceInputValues = true
             }
-            val client = HttpClient(OkHttp) {
-                defaultRequest {
-                    header("X-VendaMais-Platform", "android")
-                    header("X-VendaMais-Version-Code", br.com.vendamais.mobile.BuildConfig.VERSION_CODE.toString())
-                    header("X-VendaMais-Version-Name", br.com.vendamais.mobile.BuildConfig.VERSION_NAME)
-                }
-                install(ContentNegotiation) {
-                    json(json)
-                }
-            }
+            val client = createAndroidHttpClient(json)
             val sessionStore = SessionStore(appContext)
             val authService = SupabaseAuthService(client = client, json = json)
             val repository = SupabaseRepository(client = client, json = json)

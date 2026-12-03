@@ -67,6 +67,36 @@ A criação da adesão no ERP e a entrega de documentos são eventos distintos.
 Uma falha de entrega de documento não autoriza o cliente a concluir que a adesão
 não foi criada nem a reenviar automaticamente a criação sem reconciliação.
 
+### Transporte e confirmação do resultado
+
+- O tempo de espera do cliente abrange a Edge Function inteira: validações,
+  chamada ERP (até 45 segundos), persistência e enfileiramento. O Android usa
+  conexão de 15 segundos, requisições comuns de 60 segundos e 180 segundos para
+  `erp-novo-usuario2` e `erp-novo-dependente`. Os limites são finitos e explícitos.
+- O transporte não pode repetir uma escrita automaticamente após perder a
+  resposta. A chave de idempotência continua vinculada ao mesmo cadastro.
+- A confirmação de criação/PATCH usa a representação retornada pela escrita.
+  Carregar a lista e os contadores é uma leitura independente. Falha nessa leitura
+  não invalida a escrita nem permite apresentar um snapshot antigo como atual.
+- `canonicalSync.ok=true` deve identificar o cadastro solicitado. Replays
+  explicitamente confirmados pelo backend preservam a confirmação. Sem essa
+  evidência, informar que o ERP confirmou mas a persistência exige verificação;
+  não anunciar conclusão completa nem repetir o envio.
+- Anexo exige `queued=true` ou `already_processed=true` na resposta canônica;
+  havendo múltiplos anexos, todos precisam de confirmação. Ausência/erro na fila
+  fica explícita, com o ID do cadastro para diagnóstico. Não executar enqueue
+  alternativo no cliente nem prometer entrega sem confirmação.
+- Os casos de `cadastro-send-result.cases.json` são executados no Android e no
+  Web, incluindo o iOS que usa o Web canônico via WKWebView.
+- A recuperação existente no Android após perda da resposta consulta somente o
+  mesmo ID. Exige `status=enviado` e resposta ERP de sucesso persistida. Não usa
+  CPF ativo como prova, não repete POST e não captura cancelamento nem rejeições
+  HTTP como se fossem falhas transitórias. Se a consulta falhar, ambas as causas
+  ficam no diagnóstico; ausência de confirmação permanece resultado incerto.
+- A atualização periódica de lista é somente leitura, a cada 25 segundos,
+  sem sobreposição. A tela exibe falhas de leitura e oferece atualização manual;
+  o erro só desaparece após nova leitura confirmada.
+
 ## Paridade
 
 Quando Web e Android precisarem de uma mesma decisão de negócio, a preferência é:

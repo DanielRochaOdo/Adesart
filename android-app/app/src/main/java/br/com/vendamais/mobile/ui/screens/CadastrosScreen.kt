@@ -305,8 +305,10 @@ fun CadastrosScreen(
         dataFimFiltroAplicado = ""
     }
 
-    val pendentesCount = state.cadastroStats.cadastro_incompletos + state.cadastroStats.inclusao_incompletos
-    val completosCount = state.cadastroStats.cadastro_enviados + state.cadastroStats.inclusao_enviados
+    val pendentesCount = (state.cadastroStats.cadastro_incompletos + state.cadastroStats.inclusao_incompletos)
+        .takeIf { state.cadastrosLoaded && state.cadastrosError == null }
+    val completosCount = (state.cadastroStats.cadastro_enviados + state.cadastroStats.inclusao_enviados)
+        .takeIf { state.cadastrosLoaded && state.cadastrosError == null }
     val linkPendenciasCount = state.linkWorkspace.linkPendencias.count {
         it.status !in setOf("enviado", "encerrado")
     }
@@ -498,7 +500,20 @@ fun CadastrosScreen(
                     }
                 }
 
-                if (useSupervisorGroupedView) {
+                if (state.cadastrosError != null) {
+                    item {
+                        WebCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(state.cadastrosError, color = MaterialTheme.colorScheme.error)
+                                VendaButton(
+                                    label = if (state.cadastrosLoading) "Atualizando lista..." else "Atualizar lista",
+                                    enabled = !state.cadastrosLoading,
+                                    onClick = { viewModel.reloadCadastros() },
+                                )
+                            }
+                        }
+                    }
+                } else if (useSupervisorGroupedView) {
                     if (state.cadastrosLoading && !state.cadastrosLoaded) {
                         item {
                             VendaLoadingState(
@@ -1210,8 +1225,8 @@ private fun CadastrosFilterPanel(
 @Composable
 private fun CadastroTabBar(
     selectedTab: CadastroAreaTab,
-    pendentesCount: Int,
-    completosCount: Int,
+    pendentesCount: Int?,
+    completosCount: Int?,
     linkPendenciasCount: Int,
     onTabSelected: (CadastroAreaTab) -> Unit,
 ) {
@@ -1249,7 +1264,7 @@ private fun CadastroTabBar(
             selected = selectedTab == CadastroAreaTab.INCOMPLETOS,
             onClick = { onTabSelected(CadastroAreaTab.INCOMPLETOS) },
             modifier = Modifier.fillMaxWidth(),
-            badge = pendentesCount.takeIf { it > 0 }?.toString(),
+            badge = pendentesCount?.takeIf { it > 0 }?.toString(),
         )
 
         Row(
@@ -1261,7 +1276,7 @@ private fun CadastroTabBar(
                 selected = selectedTab == CadastroAreaTab.COMPLETOS,
                 onClick = { onTabSelected(CadastroAreaTab.COMPLETOS) },
                 modifier = Modifier.weight(1f),
-                badge = completosCount.takeIf { it > 0 }?.toString(),
+                badge = completosCount?.takeIf { it > 0 }?.toString(),
             )
             CadastroTabButton(
                 label = "Link Pendencias",

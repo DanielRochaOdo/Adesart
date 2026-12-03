@@ -51,12 +51,15 @@ internal suspend inline fun <reified T> HttpClient.safeGet(
     json: Json,
     crossinline builder: HttpRequestBuilder.() -> Unit = {},
 ): T {
+    val startedAt = System.nanoTime()
     return try {
         val response = get(url, builder)
         if (!response.status.isSuccess()) throw response.toReadableException(json)
         response.body()
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Get, url, startedAt)
     }
 }
 
@@ -69,6 +72,7 @@ internal suspend inline fun <reified T> HttpClient.safePost(
     body: Any? = null,
     crossinline builder: HttpRequestBuilder.() -> Unit = {},
 ): T {
+    val startedAt = System.nanoTime()
     return try {
         val response = request(url) {
             method = HttpMethod.Post
@@ -86,6 +90,8 @@ internal suspend inline fun <reified T> HttpClient.safePost(
         response.body()
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Post, url, startedAt)
     }
 }
 
@@ -95,6 +101,7 @@ internal suspend inline fun <reified T> HttpClient.safePatch(
     body: Any? = null,
     crossinline builder: HttpRequestBuilder.() -> Unit = {},
 ): T {
+    val startedAt = System.nanoTime()
     return try {
         val response = request(url) {
             method = HttpMethod.Patch
@@ -112,6 +119,8 @@ internal suspend inline fun <reified T> HttpClient.safePatch(
         response.body()
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Patch, url, startedAt)
     }
 }
 
@@ -120,12 +129,15 @@ internal suspend inline fun <reified T> HttpClient.safeDelete(
     json: Json,
     crossinline builder: HttpRequestBuilder.() -> Unit = {},
 ): T {
+    val startedAt = System.nanoTime()
     return try {
         val response = delete(url, builder)
         if (!response.status.isSuccess()) throw response.toReadableException(json)
         response.body()
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Delete, url, startedAt)
     }
 }
 
@@ -134,11 +146,14 @@ internal suspend fun HttpClient.safeDeleteNoContent(
     json: Json,
     builder: HttpRequestBuilder.() -> Unit = {},
 ) {
+    val startedAt = System.nanoTime()
     try {
         val response = delete(url, builder)
         if (!response.status.isSuccess()) throw response.toReadableException(json)
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Delete, url, startedAt)
     }
 }
 
@@ -149,6 +164,7 @@ internal suspend fun HttpClient.safePutBytes(
     contentTypeValue: String,
     builder: HttpRequestBuilder.() -> Unit = {},
 ) {
+    val startedAt = System.nanoTime()
     try {
         val response = put(url) {
             contentType(ContentType.parse(contentTypeValue))
@@ -158,6 +174,8 @@ internal suspend fun HttpClient.safePutBytes(
         if (!response.status.isSuccess()) throw response.toReadableException(json)
     } catch (exception: ResponseException) {
         throw exception.toReadableException(json)
+    } catch (exception: Exception) {
+        throw exception.withTransportContext(HttpMethod.Put, url, startedAt)
     }
 }
 

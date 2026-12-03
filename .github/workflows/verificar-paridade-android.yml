@@ -26,6 +26,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validar fonte canônica
         run: python .github/scripts/check_android_canonical_parity.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validar recibos de conclusao Web e iOS
+        run: node --test src/lib/cadastroSendResult.test.mjs
 
   android-unit:
     name: Testes Android

@@ -1,0 +1,14 @@
+[
+  {"name":"persistencia e fila confirmadas","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"},"attachmentQueue":{"queued":true}},"hasAttachment":true,"persisted":true,"attachmentQueued":true},
+  {"name":"documento ja processado","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"},"attachmentQueue":{"queued":false,"already_processed":true}},"hasAttachment":true,"persisted":true,"attachmentQueued":true},
+  {"name":"cadastro sem anexo","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"}},"hasAttachment":false,"persisted":true,"attachmentQueued":false},
+  {"name":"falha de persistencia nao vira sucesso completo","response":{"canonicalSync":{"ok":false,"error":"persistencia recusada"}},"hasAttachment":false,"persisted":false,"attachmentQueued":false},
+  {"name":"resposta de outro cadastro nao confirma este","response":{"canonicalSync":{"ok":true,"cadastro_id":"outro"}},"hasAttachment":false,"persisted":false,"attachmentQueued":false},
+  {"name":"contrato ausente nao usa snapshot como confirmacao","response":{"success":true},"hasAttachment":false,"persisted":false,"attachmentQueued":false},
+  {"name":"erro de fila fica explicito","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"},"attachmentQueue":{"queued":false,"reason":"QUEUE_INSERT_FAILED"}},"hasAttachment":true,"persisted":true,"attachmentQueued":false},
+  {"name":"todas as filas precisam de confirmacao","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"},"attachmentQueues":[{"queued":false},{"queued":true}],"attachmentQueue":{"queued":true}},"hasAttachment":true,"persisted":true,"attachmentQueued":false},
+  {"name":"filas processadas ou enfileiradas","response":{"canonicalSync":{"ok":true,"cadastro_id":"cadastro-test"},"attachmentQueues":[{"already_processed":true},{"queued":true}]},"hasAttachment":true,"persisted":true,"attachmentQueued":true},
+  {"name":"replay canonico de cadastro persistido","response":{"idempotent":true,"reused":true},"hasAttachment":false,"persisted":true,"attachmentQueued":false},
+  {"name":"replay nao inventa confirmacao de anexo","response":{"idempotent":true,"reused":true},"hasAttachment":true,"persisted":true,"attachmentQueued":false},
+  {"name":"reparo canonico de anexos","response":{"idempotent":true,"repairedAttachments":true,"attachmentQueues":[{"queued":true}]},"hasAttachment":true,"persisted":true,"attachmentQueued":true}
+]

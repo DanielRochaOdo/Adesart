@@ -49,6 +49,7 @@ import io.ktor.client.request.parameter
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
@@ -846,7 +847,7 @@ class CadastroWorkflowRepository(
         nomeMaeHint: String? = null,
         numeroMatriculaHint: String? = null,
         flowContext: String? = null,
-    ): CadastroDetalhe {
+    ): CadastroSendResult {
         return runCatching {
             val cadastroOriginal = cadastroPrefetched ?: fetchCadastroDetalhe(session, cadastroId)
             val cadastroComCoreHints = withCoreFieldHints(
@@ -940,48 +941,9 @@ class CadastroWorkflowRepository(
                 logTag,
                 "Cadastro ERP payload check: cadastroId=$targetCadastroId flow=$flowLabel tipo=${cadastro.tipoCadastro} status=${cadastro.status} hasMatricula=${!matriculaFinalNormalizada.isNullOrBlank()} matriculaLength=${matriculaFinalNormalizada?.length ?: 0} hasDataApresentacao=${!payloadDataApresentacao.isNullOrBlank()} hasResponsavelFinanceiroMatricula=${!payloadMatricula.isNullOrBlank()} matriculaPayloadLength=${payloadMatricula?.length ?: 0} matriculaSource=$matriculaSource",
             )
-            val response = enviarParaErp(session, targetCadastroId, payload)
-            val attachmentQueuedByEdge = runCatching {
-                response.jsonObject["attachmentQueue"]
-                    ?.jsonObject
-                    ?.get("queued")
-                    ?.jsonPrimitive
-                    ?.booleanOrNull == true
-            }.getOrDefault(false)
-            if (
-                !cadastro.arquivoPath.isNullOrBlank() &&
-                !attachmentQueuedByEdge &&
-                funcionarioCadastroId != null
-            ) {
-                runCatching {
-                    processDocumentoUpload(
-                        session = session,
-                        cadastro = cadastro,
-                        funcionarioCadastroId = funcionarioCadastroId,
-                    )
-                }.onFailure { throwable ->
-                    Log.e(
-                        logTag,
-                        "ERP confirmou cadastro $targetCadastroId; fallback de enqueue do anexo pelo CPF principal falhou sem reabrir a adesao.",
-                        throwable,
-                    )
-                }
-            } else if (!cadastro.arquivoPath.isNullOrBlank() && !attachmentQueuedByEdge) {
-                Log.w(
-                    logTag,
-                    "ERP confirmou cadastro $targetCadastroId, mas nao foi possivel enfileirar o anexo pelo CPF principal. A adesao permanece enviada.",
-                )
-            }
-
-            runCatching { fetchCadastroDetalhe(session, targetCadastroId) }
-                .onFailure { throwable ->
-                    Log.w(
-                        logTag,
-                        "ERP confirmou cadastro $targetCadastroId; refresh local falhou e foi ignorado para impedir reenvio duplicado.",
-                        throwable,
-                    )
-                }
-                .getOrDefault(cadastro)
+            // A resposta canonica confirma o envio. Nao buscar um snapshot antigo
+            // nem executar uma segunda logica de enqueue depois da confirmacao.
+            enviarParaErp(session, targetCadastroId, payload, !cadastro.arquivoPath.isNullOrBlank())
         }.getOrThrow()
     }
 
@@ -1640,32 +1602,13 @@ class CadastroWorkflowRepository(
         }
     }
 
-    private suspend fun processDocumentoUpload(
-        session: SavedSession,
-        cadastro: CadastroDetalhe,
-        funcionarioCadastroId: Int,
-    ) {
-        client.safePost<JsonElement>(
-            url = "${AppConfig.supabaseUrl}/functions/v1/erp-enqueue-upload",
-            json = json,
-            body = buildJsonObject {
-                put("cadastroId", cadastro.id)
-                put("idFuncionario", funcionarioCadastroId)
-                put("targetCpf", CadastroPayloadBuilder.normalizeDigits(cadastro.cpf))
-                put("arquivoPath", cadastro.arquivoPath)
-                put("arquivoNome", cadastro.arquivoNome ?: cadastro.arquivoPath?.substringAfterLast('/'))
-                put("tipo", "titular")
-            },
-        ) {
-            applyAuthHeaders(session)
-        }
-    }
-
     private suspend fun enviarParaErp(
         session: SavedSession,
         cadastroId: String,
         payload: JsonObject,
-    ): JsonElement {
+        hasAttachment: Boolean,
+    ): CadastroSendResult {
+        var persistedAfterResponseLoss = false
         val idempotencyKey = buildCadastroSendIdempotencyKey(cadastroId, payload)
         val response: JsonElement = try {
             client.safePost(
@@ -1676,8 +1619,10 @@ class CadastroWorkflowRepository(
                 applyAuthHeaders(session)
                 header("X-Idempotency-Key", idempotencyKey)
                 header("X-Cadastro-Id", cadastroId)
+                awaitErpCompletion()
             }
         } catch (sendError: Exception) {
+            if (sendError !is SupabaseTransportException) throw sendError
             // A resposta pode se perder depois do ERP efetivar o cadastro.
             // Apenas o MESMO cadastro confirmado no banco permite tratar
             // a tentativa como sucesso, evitando falso positivo por CPF alheio.
@@ -1691,10 +1636,16 @@ class CadastroWorkflowRepository(
                         parameter("limit", 1)
                     },
                 ).firstOrNull()
-            }.getOrNull()
+            }.getOrElse { confirmationError ->
+                if (confirmationError is CancellationException) throw confirmationError
+                sendError.addSuppressed(confirmationError)
+                Log.e(logTag, "Falha ao consultar resultado do mesmo cadastro=$cadastroId apos erro de transporte", sendError)
+                throw sendError
+            }
             val confirmedResponse = ErpSendOperation.confirmedSameCadastro(priorSuccess)
             if (confirmedResponse != null) {
                 Log.w(logTag, "Resposta perdida; concluido no ERP para cadastro=$cadastroId", sendError)
+                persistedAfterResponseLoss = true
                 confirmedResponse
             } else {
                 throw sendError
@@ -1715,7 +1666,13 @@ class CadastroWorkflowRepository(
         // A Edge Function erp-novo-usuario2 e a autoridade da conclusao:
         // ela persiste status/metadados e cria a fila do anexo antes de responder.
         // O Android nao deve reaplicar um PATCH parcial depois do sucesso.
-        return response
+        return ErpSendOperation.cadastroResult(
+            cadastroId, response.jsonObject, hasAttachment, persistedAfterResponseLoss,
+        ).also { result ->
+            if (!result.persisted || (hasAttachment && !result.attachmentQueued)) {
+                Log.e(logTag, "ERP confirmou id=$cadastroId; conclusao parcial: ${result.message}")
+            }
+        }
     }
 
     private fun buildCadastroSendIdempotencyKey(
@@ -2254,8 +2211,10 @@ class CadastroWorkflowRepository(
                 applyAuthHeaders(session)
                 header("X-Idempotency-Key", idempotencyKey)
                 header("X-Cadastro-Id", cadastroId!!)
+                awaitErpCompletion()
             }
         } catch (sendError: Exception) {
+            if (sendError !is SupabaseTransportException) throw sendError
             val priorSuccess = runCatching {
                 getList<JsonObject>(
                     path = "cadastros",
@@ -2266,7 +2225,12 @@ class CadastroWorkflowRepository(
                         parameter("limit", 1)
                     },
                 ).firstOrNull()
-            }.getOrNull()
+            }.getOrElse { confirmationError ->
+                if (confirmationError is CancellationException) throw confirmationError
+                sendError.addSuppressed(confirmationError)
+                Log.e(logTag, "Falha ao consultar resultado do mesmo cadastro=$cadastroId apos erro de transporte", sendError)
+                throw sendError
+            }
             val confirmedResponse = ErpSendOperation.confirmedSameCadastro(priorSuccess)
             if (confirmedResponse != null) {
                 Log.w(logTag, "Resposta perdida; inclusao confirmada para cadastro=$cadastroId", sendError)

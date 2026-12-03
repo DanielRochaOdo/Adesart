@@ -14,6 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Test
 import java.io.IOException
+import java.net.UnknownHostException
+import kotlinx.coroutines.CancellationException
 
 class SupabaseHttpTest {
     private val url = "https://backend.example.test/rest/v1/cadastros?id=eq.cadastro-test"
@@ -103,9 +105,36 @@ class SupabaseHttpTest {
         HttpClient(engine).use { client ->
             val error = runCatching { client.safePost<String>(url, json) }.exceptionOrNull()
             // Coroutines podem copiar a excecao ao recompor a stack trace entre threads.
-            assertThat(error).isInstanceOf(IOException::class.java)
-            assertThat(error?.message).isEqualTo(original.message)
+            assertThat(error).isInstanceOf(SupabaseTransportException::class.java)
+            assertThat(error?.cause?.message).isEqualTo(original.message)
         }
         assertThat(requests).isEqualTo(1)
+    }
+
+    @Test
+    fun `DNS preserva causa e referencia sem credenciais nem parametros na mensagem`() = runTest {
+        var requests = 0
+        val engine = MockEngine { requests++; throw UnknownHostException("backend.example.test") }
+        HttpClient(engine).use { client ->
+            val error = runCatching { client.safePatch<String>(url, json) }.exceptionOrNull() as SupabaseTransportException
+            assertThat(error.kind).isEqualTo(TransportFailure.DNS)
+            assertThat(error.requestMethod).isEqualTo("PATCH")
+            assertThat(error.host).isEqualTo("backend.example.test")
+            assertThat(error.endpoint).isEqualTo("/rest/v1/cadastros")
+            assertThat(error.cause).isInstanceOf(UnknownHostException::class.java)
+            assertThat(error.message).contains("DNS")
+            assertThat(error.message).contains(error.diagnosticId)
+            assertThat(error.toString()).doesNotContain("id=eq")
+        }
+        assertThat(requests).isEqualTo(1)
+    }
+
+    @Test
+    fun `cancelamento nao vira falha de rede nem dispara recuperacao`() = runTest {
+        val engine = MockEngine { throw CancellationException("cancelado") }
+        HttpClient(engine).use { client ->
+            val error = runCatching { client.safeGet<String>(url, json) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(CancellationException::class.java)
+        }
     }
 }

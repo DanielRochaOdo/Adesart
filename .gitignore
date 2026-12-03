@@ -24,6 +24,7 @@ dist-ssr
 # Android local/config
 android-app/local.properties
 android-app/.gradle/
+android-app/.kotlin/
 android-app/**/build/
 android-app/.idea/
 

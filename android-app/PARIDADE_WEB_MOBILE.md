@@ -78,6 +78,38 @@ outro registro. O erro de unicidade era depois ocultado por reconciliações loc
 A regressão deve ser coberta por testes do método efetivamente recebido no engine
 HTTP e por testes que impeçam continuação após falha de gravação.
 
+## Diagnóstico de timeout e DNS no Android 1.0.159
+
+O cliente nativo usava `HttpClient(OkHttp)` sem `HttpTimeout`. O OkHttp 4.12.0
+herdava leitura de 10 segundos, enquanto a Edge Function permite 45 segundos só
+para a chamada ERP, além das validações, persistência e fila. Web e iOS/WKWebView
+não usam esse motor HTTP. `AndroidHttpClientTest` reproduz o problema usando
+servidor local com resposta após 11 segundos: o cliente antigo falha e o cliente
+de produção corrigido confirma adesão e inclusão sem repetir a criação.
+
+Também havia leitura da listagem dentro de `updateCadastroRecord`: um PATCH já
+confirmado podia ser reportado como falha se o GET seguinte falhasse por DNS.
+Criação, atualização e envio agora preservam sua confirmação e atualizam lista e
+contadores em tarefa própria, com erro visível e sem usar dados antigos após falha.
+
+DNS é uma falha real de resolução do nome, distinta do timeout. A captura de tela
+não identifica se houve troca de rede, indisponibilidade do resolvedor ou outra
+causa no dispositivo. Não foi introduzido DNS alternativo, IP fixo ou retry de
+escrita. O diagnóstico de transporte preserva causa original, categoria, método,
+host, endpoint sem query, duração e referência apresentada ao usuário. Os logs
+de `VendaMaisApp`/`CadastroDraftTrace` incluem essa exceção e a etapa do fluxo;
+se a confirmação posterior também falhar, sua causa é anexada à primeira.
+
+A conclusão usa a resposta canônica, sem GET adicional para fabricar um cadastro
+atualizado a partir de snapshot e sem enqueue alternativo. Web/iOS e Android
+consomem os mesmos campos de confirmação e os mesmos casos de teste. Não houve
+alteração de migrations, Edge Functions, host iOS ou gateway shared; esse gateway
+não participa do envio nativo atual.
+
+Referências de implementação do transporte:
+- [Ktor 2.3.12 / OkHttpEngine](https://github.com/ktorio/ktor/blob/2.3.12/ktor-client/ktor-client-okhttp/jvm/src/io/ktor/client/engine/okhttp/OkHttpEngine.kt)
+- [OkHttp 4.12.0 / timeouts padrão](https://github.com/square/okhttp/blob/parent-4.12.0/okhttp/src/main/kotlin/okhttp3/OkHttpClient.kt)
+
 ## Verificação automática
 
 O workflow `Verificar paridade Android` impede:
