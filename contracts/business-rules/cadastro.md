@@ -18,6 +18,23 @@ Os status locais considerados pendentes são:
 
 Web e Android devem usar a mesma classificação.
 
+### Persistência de um cadastro existente
+
+- Web, Android e iOS devem atualizar o mesmo `cadastroId` via `PATCH`; `POST`
+  na tabela é reservado à criação. O filtro `id=eq.<id>` não transforma um
+  `POST` em atualização.
+- A atualização só tem sucesso quando o backend retorna exatamente o registro
+  solicitado. Resposta vazia, conflito ou falha de leitura não autorizam continuar
+  com um snapshot antigo nem gravar em outro ID encontrado pelo CPF.
+- O Android deve terminar o salvamento automático em andamento antes da gravação
+  final e impedir novos autosaves durante o envio. Não cancelar uma escrita HTTP
+  em andamento para iniciar outra: o servidor pode já ter recebido a primeira.
+- Falhas devem manter método, endpoint, status HTTP, código do backend e ID da
+  requisição quando disponível. O erro original deve permanecer acessível para
+  diagnóstico, sem incluir tokens nos registros.
+- `erp-novo-usuario2` continua sendo a autoridade para concluir a adesão e persistir
+  seus metadados; a correção de transporte não altera essa transação.
+
 ## Dependente ativo
 
 O cliente Android não pode transformar uma mensagem textual como

@@ -64,7 +64,21 @@ erro contendo "já cadastrado e ativo" em estado `DependenteAtivo` por conta pr�
 - O link da Política de Privacidade e o aviso de acesso restrito aparecem abaixo do formulário em todos os clientes.
 - Alterações nessa tela devem atualizar este contrato e ser conferidas nas três entidades.
 
-## CI
+## Persistência de adesões existentes
+
+Web atualiza o registro por `update(...).eq('id', id).select().single()`;
+iOS usa esse mesmo Web via WKWebView. Android deve usar `safePatch` e exigir
+retorno de exatamente um registro com o ID solicitado. `safePost` é exclusivo
+para criação, RPCs e Edge Functions; não aceita trocar o verbo no builder.
+
+A tag `android-store-v1.0.158-b158-20261202162646` usa o commit `ad24692`.
+Nesse código, quatro atualizações usavam `safePost` com `method = Patch`.
+O Ktor 2.3.12 redefinia o método para POST depois do builder, tentando inserir
+outro registro. O erro de unicidade era depois ocultado por reconciliações locais.
+A regressão deve ser coberta por testes do método efetivamente recebido no engine
+HTTP e por testes que impeçam continuação após falha de gravação.
+
+## Verificação automática
 
 O workflow `Verificar paridade Android` impede:
 - backend duplicado dentro de `android-app/`;

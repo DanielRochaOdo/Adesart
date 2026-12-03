@@ -80,6 +80,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.header
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -1530,14 +1531,6 @@ class AppViewModel(
         return "***${digits.takeLast(4)}"
     }
 
-    private fun cpfHashForLog(cpf: String?): String {
-        val digits = cpf?.filter(Char::isDigit).orEmpty()
-        if (digits.length != 11) return "-"
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(digits.toByteArray(Charsets.UTF_8))
-        return digest.take(4).joinToString("") { "%02x".format(it) }
-    }
-
     fun openCadastro(id: String) {
         val session = currentSession ?: return
         val traceId = "open-${id.take(8)}-${System.currentTimeMillis()}"
@@ -1613,6 +1606,7 @@ class AppViewModel(
         _uiState.update { it.copy(sendingCadastro = true, errorMessage = null) }
         viewModelScope.launch {
             runCatching {
+                cadastroDraftSaveJob?.join()
                 val activeSession = ensureFreshSession(session)
                 val nomeFromPayload = payloadHint
                     ?.get("nome")
@@ -1833,190 +1827,79 @@ class AppViewModel(
                     "[$sendTraceId] preflight operation=update originalCadastroId=$originalCadastroId status=${cadastro.status ?: "-"} cpf=${maskCpfForLog(cpfForUpdate)} hasMatricula=${!numeroMatriculaForUpdate.isNullOrBlank()} matriculaLength=${numeroMatriculaForUpdate?.length ?: 0} matriculaSource=$origemMatricula arquivoPath=${arquivoPathFinalForSend.orEmpty().isNotBlank()} titularPlanoPayload=${titularPlanoFromPayload ?: 0}",
                 )
 
-                val cadastroBase = runCatching {
-                    workflowRepository.updateCadastro(
-                        session = activeSession,
-                        id = originalCadastroId,
-                        payload = buildJsonObject {
-                            put("created_by", profile.id)
-                            profile.teamId?.takeIf { it.isNotBlank() }?.let { put("team_id", it) }
-                            put("tipo_cadastro", "cadastro")
-                            cpfForUpdate?.let { put("cpf", it) }
-                            nomeFromPayload
-                                ?.let { put("nome", it) }
-                                ?: cadastro.nome
+                val cadastroBase = workflowRepository.updateCadastro(
+                    session = activeSession,
+                    id = originalCadastroId,
+                    payload = buildJsonObject {
+                        put("created_by", profile.id)
+                        profile.teamId?.takeIf { it.isNotBlank() }?.let { put("team_id", it) }
+                        put("tipo_cadastro", "cadastro")
+                        cpfForUpdate?.let { put("cpf", it) }
+                        nomeFromPayload
+                            ?.let { put("nome", it) }
+                            ?: cadastro.nome
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("nome", it) }
+                        dataNascimentoFromPayload
+                            ?.let { put("data_nascimento", it) }
+                            ?: cadastro.dataNascimento
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("data_nascimento", it) }
+                        nomeMaeFromPayload
+                            ?.let { put("nome_mae", it) }
+                            ?: cadastro.nomeMae
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("nome_mae", it) }
+                        contatosFromPayload?.let { put("contatos", it) } ?: cadastro.contatos?.let { put("contatos", it) }
+                        enderecoFromPayload?.let { put("endereco", it) } ?: cadastro.endereco?.let { put("endereco", it) }
+                        dependentesFromPayload?.let { put("dependentes", it) } ?: cadastro.dependentes?.let { put("dependentes", it) }
+                        empresaIdFromPayload?.let { put("empresa_id", it) } ?: cadastro.empresaId?.let { put("empresa_id", it) }
+                        empresaCodigoFromPayload?.let { put("empresa_codigo", it) } ?: cadastro.empresaCodigo?.let { put("empresa_codigo", it) }
+                        empresaNomeFromPayload
+                            ?.let { put("empresa_nome", it) }
+                            ?: cadastro.empresaNome
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("empresa_nome", it) }
+                        empresaCnpjFromPayload
+                            ?.let { put("empresa_cnpj", it) }
+                            ?: cadastro.empresaCnpj
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("empresa_cnpj", it) }
+                        empresaRawFromPayload?.let { put("empresa_raw", it) } ?: cadastro.empresaRaw?.let { put("empresa_raw", it) }
+                        planosRawFromPayload?.let { put("planos_raw", it) } ?: cadastro.planosRaw?.let { put("planos_raw", it) }
+                        numeroMatriculaFromPayload?.let { put("numero_matricula", it) }
+                            ?: cadastro.numeroMatricula
                                 ?.trim()
                                 ?.takeIf { it.isNotBlank() }
-                                ?.let { put("nome", it) }
-                            dataNascimentoFromPayload
-                                ?.let { put("data_nascimento", it) }
-                                ?: cadastro.dataNascimento
-                                ?.trim()
+                                ?.let { put("numero_matricula", it) }
+                        statusAdesaoIdFromPayload?.let { put("status_adesao_id", it) }
+                            ?: cadastro.statusAdesaoId
                                 ?.takeIf { it.isNotBlank() }
-                                ?.let { put("data_nascimento", it) }
-                            nomeMaeFromPayload
-                                ?.let { put("nome_mae", it) }
-                                ?: cadastro.nomeMae
-                                ?.trim()
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { put("nome_mae", it) }
-                            contatosFromPayload?.let { put("contatos", it) } ?: cadastro.contatos?.let { put("contatos", it) }
-                            enderecoFromPayload?.let { put("endereco", it) } ?: cadastro.endereco?.let { put("endereco", it) }
-                            dependentesFromPayload?.let { put("dependentes", it) } ?: cadastro.dependentes?.let { put("dependentes", it) }
-                            empresaIdFromPayload?.let { put("empresa_id", it) } ?: cadastro.empresaId?.let { put("empresa_id", it) }
-                            empresaCodigoFromPayload?.let { put("empresa_codigo", it) } ?: cadastro.empresaCodigo?.let { put("empresa_codigo", it) }
-                            empresaNomeFromPayload
-                                ?.let { put("empresa_nome", it) }
-                                ?: cadastro.empresaNome
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { put("empresa_nome", it) }
-                            empresaCnpjFromPayload
-                                ?.let { put("empresa_cnpj", it) }
-                                ?: cadastro.empresaCnpj
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { put("empresa_cnpj", it) }
-                            empresaRawFromPayload?.let { put("empresa_raw", it) } ?: cadastro.empresaRaw?.let { put("empresa_raw", it) }
-                            planosRawFromPayload?.let { put("planos_raw", it) } ?: cadastro.planosRaw?.let { put("planos_raw", it) }
-                            numeroMatriculaFromPayload?.let { put("numero_matricula", it) }
-                                ?: cadastro.numeroMatricula
-                                    ?.trim()
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { put("numero_matricula", it) }
-                            statusAdesaoIdFromPayload?.let { put("status_adesao_id", it) }
-                                ?: cadastro.statusAdesaoId
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { put("status_adesao_id", it) }
-                            vendedorIdFromPayload?.let { put("vendedor_id", it) }
-                                ?: cadastro.vendedorId?.takeIf { it.isNotBlank() }?.let { put("vendedor_id", it) }
-                            vendedorCodigoFromPayload?.let { put("vendedor_codigo", it) }
-                                ?: cadastro.vendedorCodigo?.takeIf { it.isNotBlank() }?.let { put("vendedor_codigo", it) }
-                            vendedorNomeFromPayload?.let { put("vendedor_nome", it) }
-                                ?: cadastro.vendedorNome?.takeIf { it.isNotBlank() }?.let { put("vendedor_nome", it) }
-                            adesionistaIdFromPayload?.let { put("adesionista_id", it) }
-                                ?: cadastro.adesionistaId?.takeIf { it.isNotBlank() }?.let { put("adesionista_id", it) }
-                            adesionistaCodigoFromPayload?.let { put("adesionista_codigo", it) }
-                                ?: cadastro.adesionistaCodigo?.takeIf { it.isNotBlank() }?.let { put("adesionista_codigo", it) }
-                            adesionistaNomeFromPayload?.let { put("adesionista_nome", it) }
-                                ?: cadastro.adesionistaNome?.takeIf { it.isNotBlank() }?.let { put("adesionista_nome", it) }
-                            titularPlanoFromPayload?.takeIf { it > 0 }?.let { put("plano_codigo", it) }
-                                ?: cadastro.planoCodigo?.takeIf { it > 0 }?.let { put("plano_codigo", it) }
-                            titularPlanoNomeFromPayload?.let { put("plano_nome", it) }
-                                ?: cadastro.planoNome?.takeIf { it.isNotBlank() }?.let { put("plano_nome", it) }
-                            (arquivoPathFinalForSend ?: arquivoPathFromPayload)?.let { put("arquivo_path", it) } ?: cadastro.arquivoPath
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { put("arquivo_path", it) }
-                        },
-                    )
-                }.getOrElse { throwable ->
-                    if (!isDuplicatePendingConstraintError(throwable.message)) {
-                        throw throwable
-                    }
-
-                    val cpfConflito = cpfForUpdate
-                        ?.let(CadastroPayloadBuilder::normalizeDigits)
-                        ?.takeIf { it.length == 11 }
-                    Log.w(
-                        logTag,
-                        "[$sendTraceId] preflight duplicateConstraint idAtual=${cadastro.id} continuarPendente=$fluxoContinuacaoPendente tipo=${cadastro.tipoCadastro} status=${cadastro.status ?: "-"} cpf=${maskCpfForLog(cpfConflito)}",
-                        throwable,
-                    )
-
-                    val idReconciliado = cpfConflito?.let { cpfDigits ->
-                        workflowRepository.resolvePendingCadastroConflictIdByCpf(
-                            session = activeSession,
-                            currentUserId = profile.id,
-                            cpfDigits = cpfDigits,
-                            excludeCadastroId = cadastro.id,
-                        )
-                    }
-                    if (!idReconciliado.isNullOrBlank()) {
-                        Log.w(
-                            logTag,
-                            "[$sendTraceId] preflight duplicate reconciledByList idAnterior=${cadastro.id} idAtual=$idReconciliado",
-                            throwable,
-                        )
-                        return@getOrElse workflowRepository.fetchCadastroDetalhe(activeSession, idReconciliado)
-                    }
-
-                    val checkConflict = cpfConflito?.let { cpfDigits ->
-                        workflowRepository.inspectCpfExistente(
-                            session = activeSession,
-                            userId = profile.id,
-                            cpf = cpfDigits,
-                        )
-                    }
-                    Log.i(
-                        logTag,
-                        "[$sendTraceId] check_cpf_existente cpf=${maskCpfForLog(cpfConflito)} exists=${checkConflict?.exists ?: false} status=${checkConflict?.status ?: "-"} canContinue=${checkConflict?.canContinue ?: false} idRpc=${checkConflict?.cadastroId ?: "-"}",
-                    )
-                    val idFromCheckConflict = checkConflict
-                        ?.cadastroId
-                        ?.trim()
-                        ?.takeIf { it.isNotBlank() && it != cadastro.id }
-                    if (!idFromCheckConflict.isNullOrBlank()) {
-                        Log.w(
-                            logTag,
-                            "[$sendTraceId] preflight duplicate reconciledByRpc idAnterior=${cadastro.id} idAtual=$idFromCheckConflict",
-                            throwable,
-                        )
-                        return@getOrElse workflowRepository.fetchCadastroDetalhe(activeSession, idFromCheckConflict)
-                    }
-
-                    if (
-                        checkConflict?.exists == true &&
-                        isPendingCadastroStatus(checkConflict.status) &&
-                        checkConflict.cadastroId?.trim() == cadastro.id
-                    ) {
-                        Log.w(
-                            logTag,
-                            "[$sendTraceId] preflight duplicate with same cadastro_id from rpc; continuing with current id=${cadastro.id}",
-                            throwable,
-                        )
-                        return@getOrElse workflowRepository.fetchCadastroDetalhe(activeSession, cadastro.id)
-                    }
-
-                    val detalheAtual = runCatching {
-                        workflowRepository.fetchCadastroDetalhe(activeSession, cadastro.id)
-                    }.getOrNull()
-                val cpfDetalheAtual = CadastroPayloadBuilder.normalizeDigits(detalheAtual?.cpf).takeIf { it.length == 11 }
-                val selfPendingByContext =
-                    detalheAtual?.tipoCadastro == "cadastro" &&
-                            isPendingCadastroStatus(detalheAtual.status) &&
-                            !cpfConflito.isNullOrBlank() &&
-                            cpfDetalheAtual == cpfConflito
-                    if (selfPendingByContext) {
-                        Log.w(
-                            logTag,
-                            "[$sendTraceId] duplicate unresolved by rpc, but current pending context is valid id=${cadastro.id} cpf=${maskCpfForLog(cpfDetalheAtual)}; continuing with current cadastro.",
-                            throwable,
-                        )
-                        return@getOrElse detalheAtual
-                    }
-
-                    if (checkConflict?.exists == true && isPendingCadastroStatus(checkConflict.status)) {
-                        Log.w(
-                            logTag,
-                            "[$sendTraceId] preflight duplicate unresolved exists=${checkConflict.exists} canContinue=${checkConflict.canContinue} status=${checkConflict.status ?: "-"} idRpc=${checkConflict.cadastroId ?: "-"} idAtual=${cadastro.id}",
-                        )
-                        val mensagemBloqueio = if (checkConflict.canContinue) {
-                            "Detectamos outro cadastro pendente para este CPF, mas nao foi possivel localizar o ID correto para continuidade. Atualize a lista de pendentes e tente novamente."
-                        } else {
-                            "Existe cadastro pendente para este CPF sem permissao de continuidade para o usuario atual. Solicite ao gestor a liberacao para continuar."
-                        }
-                        throw IllegalStateException(mensagemBloqueio)
-                    }
-
-                    if (fluxoContinuacaoPendente) {
-                        val mensagemContexto = if (cpfConflito.isNullOrBlank()) {
-                            "Nao foi possivel confirmar o CPF do cadastro pendente atual para concluir o envio. Reabra o pendente e tente novamente."
-                        } else {
-                            "Conflito de pendencia nao reconciliado para o cadastro atual. Reabra o pendente pela lista e tente novamente."
-                        }
-                        throw IllegalStateException(mensagemContexto)
-                    }
-
-                    throw throwable
-                }
+                                ?.let { put("status_adesao_id", it) }
+                        vendedorIdFromPayload?.let { put("vendedor_id", it) }
+                            ?: cadastro.vendedorId?.takeIf { it.isNotBlank() }?.let { put("vendedor_id", it) }
+                        vendedorCodigoFromPayload?.let { put("vendedor_codigo", it) }
+                            ?: cadastro.vendedorCodigo?.takeIf { it.isNotBlank() }?.let { put("vendedor_codigo", it) }
+                        vendedorNomeFromPayload?.let { put("vendedor_nome", it) }
+                            ?: cadastro.vendedorNome?.takeIf { it.isNotBlank() }?.let { put("vendedor_nome", it) }
+                        adesionistaIdFromPayload?.let { put("adesionista_id", it) }
+                            ?: cadastro.adesionistaId?.takeIf { it.isNotBlank() }?.let { put("adesionista_id", it) }
+                        adesionistaCodigoFromPayload?.let { put("adesionista_codigo", it) }
+                            ?: cadastro.adesionistaCodigo?.takeIf { it.isNotBlank() }?.let { put("adesionista_codigo", it) }
+                        adesionistaNomeFromPayload?.let { put("adesionista_nome", it) }
+                            ?: cadastro.adesionistaNome?.takeIf { it.isNotBlank() }?.let { put("adesionista_nome", it) }
+                        titularPlanoFromPayload?.takeIf { it > 0 }?.let { put("plano_codigo", it) }
+                            ?: cadastro.planoCodigo?.takeIf { it > 0 }?.let { put("plano_codigo", it) }
+                        titularPlanoNomeFromPayload?.let { put("plano_nome", it) }
+                            ?: cadastro.planoNome?.takeIf { it.isNotBlank() }?.let { put("plano_nome", it) }
+                        (arquivoPathFinalForSend ?: arquivoPathFromPayload)?.let { put("arquivo_path", it) } ?: cadastro.arquivoPath
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("arquivo_path", it) }
+                    },
+                )
                 if (cadastroBase.id != originalCadastroId) {
                     Log.w(
                         logTag,
@@ -2123,6 +2006,7 @@ class AppViewModel(
                     }
                 }
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 Log.e(logTag, "[$sendTraceId] flowFailure", throwable)
                 val erpError = CadastroApiErrorMapper.mapErpError(throwable.message)
                 if (erpError != null) {
@@ -2183,6 +2067,7 @@ class AppViewModel(
         _uiState.update { it.copy(sendingCadastro = true, errorMessage = null) }
         viewModelScope.launch {
             runCatching {
+                cadastroDraftSaveJob?.join()
                 val activeSession = ensureFreshSession(session)
                 val cadastroComVendedor = workflowRepository.updateCadastro(
                     session = activeSession,
@@ -3371,6 +3256,7 @@ class AppViewModel(
                 put("created_by", profile.id)
                 profile.teamId?.takeIf { it.isNotBlank() }?.let { put("team_id", it) }
             }
+            cadastroDraftSaveJob?.join()
             val updated = workflowRepository.updateCadastro(activeSession, id, payloadPersistencia)
             draftUxStateCache.save(id, payloadPersistencia)
             val cadastrosAtualizados = repository.fetchCadastros(activeSession)
@@ -3386,71 +3272,11 @@ class AppViewModel(
             )
             updated
         }.getOrElse { throwable ->
-            if (isDuplicatePendingConstraintError(throwable.message)) {
-                val session = currentSession
-                if (session != null) {
-                    val activeSession = runCatching { ensureFreshSession(session) }.getOrNull()
-                    val cpfHint = payload["cpf"]
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        ?.takeIf { it.isNotBlank() }
-                        ?: _uiState.value.selectedCadastro
-                            ?.takeIf { it.id == id }
-                            ?.cpf
-                            ?.takeIf { it.isNotBlank() }
-                    val resolvedPrompt = if (!cpfHint.isNullOrBlank() && activeSession != null) {
-                        resolvePendingPromptByIdOrCpf(
-                            session = activeSession,
-                            cpf = cpfHint,
-                            preferredCadastroId = id,
-                        )
-                    } else {
-                        null
-                    }
-
-                    if (resolvedPrompt?.cadastroId == id && activeSession != null) {
-                        val recarregado = runCatching {
-                            val detalhe = workflowRepository.fetchCadastroDetalhe(activeSession, id)
-                            val cadastrosAtualizados = repository.fetchCadastros(activeSession)
-                            _uiState.update {
-                                it.copy(
-                                    selectedCadastro = detalhe,
-                                    cadastros = cadastrosAtualizados,
-                                    pendingCadastroPrompt = null,
-                                    pendingCadastroActionLoading = false,
-                                )
-                            }
-                            detalhe
-                        }.getOrNull()
-
-                        if (recarregado != null) {
-                            return recarregado
-                        }
-                    }
-
-                    val prompt = resolvedPrompt?.takeIf { it.cadastroId != id }
-                    if (prompt != null) {
-                        Log.w(
-                            logTag,
-                            "updateCadastroRecord detectou pendente concorrente idAtual=$id idPendente=${prompt.cadastroId} cpf=${prompt.cpf}",
-                        )
-                        _uiState.update {
-                            it.copy(
-                                pendingCadastroPrompt = prompt,
-                                pendingCadastroActionLoading = false,
-                            )
-                        }
-                        throw IllegalStateException(
-                            "Ja existe outro cadastro pendente para este CPF. Escolha continuar o pendente existente ou apagar e recomecar.",
-                        )
-                    }
-                }
-            }
+            if (throwable is CancellationException) throw throwable
+            Log.e(logTag, "Falha ao atualizar cadastro id=$id trace=$traceId", throwable)
             throw IllegalStateException(
-                mapCadastroFlowErrorMessage(
-                    throwable.message,
-                    "Falha ao atualizar cadastro.",
-                ),
+                mapCadastroFlowErrorMessage(throwable.message, "Falha ao atualizar cadastro."),
+                throwable,
             )
         }
     }
@@ -3509,98 +3335,35 @@ class AppViewModel(
         return merged
     }
 
-    fun persistCadastroDraftSilently(id: String, payload: JsonObject) {
+    fun persistCadastroDraft(id: String, payload: JsonObject) {
+        if (_uiState.value.sendingCadastro) return
         val session = currentSession ?: return
+        val profile = _uiState.value.profile ?: return
         val traceId = "auto-${id.take(8)}-${System.currentTimeMillis()}"
         val saveSeq = ++cadastroDraftSaveSeq
-        cadastroDraftSaveJob?.cancel()
-        viewModelScope.launch {
-            cadastroDraftSaveJob = this.coroutineContext[Job]
-            val startMs = System.currentTimeMillis()
-            val dependentesCount = runCatching { payload["dependentes"]?.jsonArray?.size }.getOrDefault(0)
-            var payloadPersistencia: JsonObject? = null
-            var cpfForPersist: String? = null
-            Log.i(
-                "CadastroDraftTrace",
-                "AUTOSAVE_START seq=$saveSeq trace=$traceId id=$id dependentesCount=$dependentesCount arquivoPath=${!payload["arquivo_path"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} arquivoNome=${!payload["arquivo_nome"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} mime=${!payload["arquivo_mime_type"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} tamanho=${payload["arquivo_tamanho"] != null}",
-            )
-            runCatching {
+        val previousSave = cadastroDraftSaveJob
+        cadastroDraftSaveJob = viewModelScope.launch {
+            previousSave?.join()
+            try {
                 val activeSession = ensureFreshSession(session)
-                val profile = _uiState.value.profile
-                val cpfFromPayload = runCatching {
-                    payload["cpf"]
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        ?.let(CadastroPayloadBuilder::normalizeDigits)
-                        ?.takeIf { it.length == 11 }
-                }.getOrNull()
-                val cpfFromDependentePayload = runCatching {
-                    payload["dependentes"]
-                        ?.jsonArray
-                        ?.firstOrNull()
-                        ?.jsonObject
-                        ?.get("cpf")
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        ?.let(CadastroPayloadBuilder::normalizeDigits)
-                        ?.takeIf { it.length == 11 }
-                }.getOrNull()
-                val cpfFromSelectedCadastro = _uiState.value.selectedCadastro
-                    ?.takeIf { it.id == id }
-                    ?.cpf
-                    ?.let(CadastroPayloadBuilder::normalizeDigits)
-                    ?.takeIf { it.length == 11 }
-                cpfForPersist = cpfFromPayload ?: cpfFromDependentePayload ?: cpfFromSelectedCadastro
-                Log.i(
-                    "CadastroDraftConflict",
-                    "DRAFT_CONFLICT_PREP trace=$traceId seq=$saveSeq id=$id hasPayloadCpf=${cpfFromPayload != null} hasDepCpf=${cpfFromDependentePayload != null} hasSelectedCpf=${cpfFromSelectedCadastro != null} cpfSource=${when {
-                        cpfFromPayload != null -> "payload.cpf"
-                        cpfFromDependentePayload != null -> "dependentes[0].cpf"
-                        cpfFromSelectedCadastro != null -> "selectedCadastro.cpf"
-                        else -> "none"
-                    }} willSendTopCpf=${cpfForPersist != null} cpfHash=${cpfHashForLog(cpfForPersist)} cpfLength=${cpfForPersist?.length ?: 0} dependentesCount=${runCatching { payload["dependentes"]?.jsonArray?.size }.getOrDefault(0)} hasStatusAdesao=${!payload["status_adesao_id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} arquivoPath=${!payload["arquivo_path"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} arquivoNome=${!payload["arquivo_nome"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()}",
-                )
-                payloadPersistencia = buildJsonObject {
-                    payload.forEach { (key, value) ->
-                        if (key != "cpf" && key != "tipo_cadastro") {
-                            put(key, value)
-                        }
-                    }
-                    profile?.id?.takeIf { it.isNotBlank() }?.let { put("created_by", it) }
-                    profile?.teamId?.takeIf { it.isNotBlank() }?.let { put("team_id", it) }
+                val payloadPersistencia = buildJsonObject {
+                    payload.forEach { (key, value) -> put(key, value) }
+                    put("created_by", profile.id)
+                    profile.teamId?.takeIf { it.isNotBlank() }?.let { put("team_id", it) }
                 }
-                Log.i(
-                    "CadastroDraftConflict",
-                    "DRAFT_CONFLICT_SEND trace=$traceId seq=$saveSeq id=$id keys=${payloadPersistencia!!.keys.sorted()} willSendCpf=${payloadPersistencia!!.containsKey("cpf")} willSendTipoCadastro=${payloadPersistencia!!.containsKey("tipo_cadastro")} cpfHash=${cpfHashForLog(payloadPersistencia!!["cpf"]?.jsonPrimitive?.contentOrNull)} cpfLength=${payloadPersistencia!!["cpf"]?.jsonPrimitive?.contentOrNull?.filter(Char::isDigit)?.length ?: 0} statusAdesao=${!payloadPersistencia!!["status_adesao_id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()} dependentesCount=${runCatching { payloadPersistencia!!["dependentes"]?.jsonArray?.size }.getOrDefault(0)} cpfOmittedForAutosave=true tipoCadastroOmittedForAutosave=true statusOmittedForAutosave=true",
-                )
-                val updated = workflowRepository.updateCadastro(activeSession, id, payloadPersistencia!!, resolveDraftConflict = false)
-                draftUxStateCache.save(id, payloadPersistencia!!)
-                updated
-            }.onSuccess { updated ->
-                val durationMs = System.currentTimeMillis() - startMs
-                Log.i("CadastroDraftTrace", "AUTOSAVE_OK seq=$saveSeq trace=$traceId id=$id durationMs=$durationMs")
+                val updated = workflowRepository.updateCadastro(activeSession, id, payloadPersistencia)
+                draftUxStateCache.save(id, payloadPersistencia)
+                Log.i("CadastroDraftTrace", "AUTOSAVE_OK seq=$saveSeq trace=$traceId id=$id")
                 _uiState.update { current ->
-                    if (current.selectedCadastro?.id == id) {
-                        current.copy(selectedCadastro = updated)
-                    } else {
-                        current
-                    }
+                    if (current.selectedCadastro?.id == id) current.copy(selectedCadastro = updated) else current
                 }
-            }.onFailure { throwable ->
-                if (isDuplicatePendingConstraintError(throwable.message)) {
-                    Log.w(logTag, "Conflito de pendencia ignorado no autosave id=$id", throwable)
-                } else {
-                    Log.w(logTag, "Falha ao persistir rascunho em background", throwable)
-                }
-                val durationMs = System.currentTimeMillis() - startMs
-                Log.w("CadastroDraftTrace", "AUTOSAVE_FAIL seq=$saveSeq trace=$traceId id=$id durationMs=$durationMs error=${throwable::class.java.simpleName}")
-                Log.w(
-                    "CadastroDraftConflict",
-                    "DRAFT_CONFLICT_FAIL trace=$traceId seq=$saveSeq id=$id hasCpf=${payloadPersistencia?.containsKey("cpf") ?: false} cpfHash=${cpfHashForLog(payloadPersistencia?.get("cpf")?.jsonPrimitive?.contentOrNull)} constraint=${if (isDuplicatePendingConstraintError(throwable.message)) "cadastros_cadastro_incompleto_cpf_unique_idx" else "-"} error=${throwable.message?.lineSequence()?.firstOrNull().orEmpty().take(180)}",
-                )
-            }.also {
-                if (cadastroDraftSaveJob?.isActive == false) {
-                    cadastroDraftSaveJob = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("CadastroDraftTrace", "AUTOSAVE_FAIL seq=$saveSeq trace=$traceId id=$id", error)
+                _uiState.update { current ->
+                    current.copy(errorMessage = "Alteracoes do cadastro nao foram salvas. " +
+                        mapCadastroFlowErrorMessage(error.message, "Falha ao salvar rascunho."))
                 }
             }
         }

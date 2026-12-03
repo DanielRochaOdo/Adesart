@@ -421,7 +421,7 @@ fun CadastroEditorDialog(
             arquivoNome = uploaded.nome
             arquivoMimeType = uploaded.mime
             arquivoTamanho = uploaded.size
-            viewModel.persistCadastroDraftSilently(
+            viewModel.persistCadastroDraft(
                 cadastro.id,
                 buildJsonObject {
                     put("arquivo_path", uploaded.path)
@@ -458,7 +458,7 @@ fun CadastroEditorDialog(
         arquivoNome = draftAttachment.name
         arquivoMimeType = draftAttachment.mimeType
         arquivoTamanho = draftAttachment.size
-        viewModel.persistCadastroDraftSilently(
+        viewModel.persistCadastroDraft(
             cadastro.id,
             buildJsonObject {
                 put("arquivo_path", draftAttachment.path)
@@ -467,7 +467,7 @@ fun CadastroEditorDialog(
                 put("arquivo_tamanho", draftAttachment.size)
             },
         )
-        localMessage = "Arquivo atualizado com sucesso."
+        localMessage = "Arquivo selecionado neste dispositivo para envio com a adesao."
     }
 
     suspend fun openArquivoPreview() {
@@ -772,7 +772,7 @@ fun CadastroEditorDialog(
     fun persistDraftSnapshotSilently() {
         if (saving || uploading || state.sendingCadastro || suppressBackgroundPersist) return
         val payload = buildDraftPatchPayload()
-        viewModel.persistCadastroDraftSilently(cadastro.id, payload)
+        viewModel.persistCadastroDraft(cadastro.id, payload)
     }
 
     fun requestCloseEditor() {
@@ -1328,7 +1328,7 @@ fun CadastroEditorDialog(
             requireStatus = false,
             silentValidation = true,
         ) ?: return@LaunchedEffect
-        viewModel.persistCadastroDraftSilently(cadastro.id, payload)
+        viewModel.persistCadastroDraft(cadastro.id, payload)
     }
 
     val persistDraftOnBackground = rememberUpdatedState {
@@ -1338,7 +1338,7 @@ fun CadastroEditorDialog(
             silentValidation = true,
         ) ?: return@rememberUpdatedState
 
-        viewModel.persistCadastroDraftSilently(cadastro.id, payload)
+        viewModel.persistCadastroDraft(cadastro.id, payload)
     }
 
     DisposableEffect(lifecycleOwner, cadastro.id) {
@@ -2041,7 +2041,7 @@ fun CadastroEditorDialog(
                                                     arquivoNome = ""
                                                     arquivoMimeType = "application/octet-stream"
                                                     arquivoTamanho = 0L
-                                                    viewModel.persistCadastroDraftSilently(
+                                                    viewModel.persistCadastroDraft(
                                                         cadastro.id,
                                                         buildJsonObject {
                                                             put("arquivo_path", "")
@@ -2225,7 +2225,7 @@ fun CadastroEditorDialog(
                                     val payload = buildPayload(requireStatus = false) ?: return@launch
                                     localMessage = null
                                     currentStep = 2
-                                    viewModel.persistCadastroDraftSilently(cadastro.id, payload)
+                                    viewModel.persistCadastroDraft(cadastro.id, payload)
                                 }
                             },
                             enabled = !saving && !uploading && !state.sendingCadastro,

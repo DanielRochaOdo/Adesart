@@ -76,16 +76,9 @@ class CadastroWorkflowRepository(
 ) {
     private val logTag = "CadastroWorkflowRepository"
 
-    private fun isDuplicateDraftConstraintError(throwable: Throwable): Boolean {
-        val raw = throwable.message.orEmpty()
-        val normalized = raw.lowercase(Locale.ROOT)
-        val isGenericUniqueViolation =
-            normalized.contains("duplicate key") ||
-                normalized.contains("unique constraint") ||
-                normalized.contains("23505")
-
-        return CadastroApiErrorMapper.isPendingCadastroConstraintViolation(raw) || isGenericUniqueViolation
-    }
+    private fun isDuplicateDraftConstraintError(throwable: Throwable): Boolean =
+        throwable is SupabaseHttpException && throwable.backendCode == "23505" &&
+            CadastroApiErrorMapper.isPendingCadastroConstraintViolation(throwable.backendMessage)
 
     private fun normalizeCpfDigits(value: String?): String? {
         val digits = value?.filter(Char::isDigit).orEmpty()
@@ -575,14 +568,13 @@ class CadastroWorkflowRepository(
             put("is_active", true)
         }
 
-        return client.safePost<List<CadastroLinkItem>>(
+        return client.safePatch<List<CadastroLinkItem>>(
             url = "${AppConfig.supabaseUrl}/rest/v1/cadastro_links?id=eq.$linkId",
             json = json,
             body = payload,
         ) {
             applyAuthHeaders(session)
             header("Prefer", "return=representation")
-            method = io.ktor.http.HttpMethod.Patch
             contentType(ContentType.Application.Json)
         }.firstOrNull() ?: throw IllegalStateException("Falha ao regerar link.")
     }
@@ -1285,10 +1277,9 @@ class CadastroWorkflowRepository(
         session: SavedSession,
         id: String,
         payload: JsonObject,
-        resolveDraftConflict: Boolean = true,
     ): CadastroDetalhe {
-        val currentOrigin = runCatching { fetchCadastroDetalhe(session, id) }.getOrNull()
-        val isLinkPending = !currentOrigin?.linkPendenciaId.isNullOrBlank()
+        val currentOrigin = fetchCadastroDetalhe(session, id)
+        val isLinkPending = !currentOrigin.linkPendenciaId.isNullOrBlank()
         val payloadComCreatedBy = buildJsonObject {
             payload.forEach { (key, value) ->
                 if (!(isLinkPending && key in setOf("created_by", "team_id"))) {
@@ -1303,97 +1294,16 @@ class CadastroWorkflowRepository(
                 put("created_by", session.userId)
             }
         }
-        try {
-            patchCadastroById(session, id, payloadComCreatedBy)
-        } catch (throwable: Throwable) {
-            if (!isDuplicateDraftConstraintError(throwable)) throw throwable
-
-            val profileId = payloadComCreatedBy["created_by"]
-                ?.jsonPrimitive
-                ?.contentOrNull
-                ?.trim()
-                ?.ifBlank { null }
-                ?: session.userId
-            val tipoCadastro = payloadComCreatedBy["tipo_cadastro"]
-                ?.jsonPrimitive
-                ?.contentOrNull
-                ?.trim()
-                .orEmpty()
-            val cpfLookupFromPayload = extractCadastroCpfFromPayload(payloadComCreatedBy)
-            val cpfLookup = if (cpfLookupFromPayload.isNotBlank()) {
-                cpfLookupFromPayload
-            } else {
-                runCatching {
-                    fetchCadastroDetalhe(session, id).cpf
-                        ?.filter(Char::isDigit)
-                        ?.takeIf { it.length == 11 }
-                        .orEmpty()
-                }.getOrDefault("")
-            }
-            val responsavelCpfLookup = payloadComCreatedBy["responsavel_financeiro_cpf"]
-                ?.jsonPrimitive
-                ?.contentOrNull
-                ?.filter(Char::isDigit)
-                .orEmpty()
-            val existingAfterConflict = when {
-                tipoCadastro == "inclusao_dependente" && responsavelCpfLookup.isNotBlank() -> {
-                    findPendingInclusaoByResponsavelCpf(
-                        session = session,
-                        profileId = profileId,
-                        responsavelCpfDigits = responsavelCpfLookup,
-                        excludeCadastroId = id,
-                    )
-                }
-                cpfLookup.isNotBlank() -> {
-                    resolvePendingCadastroConflictByCpf(
-                        session = session,
-                        currentUserId = profileId,
-                        cpfDigits = cpfLookup,
-                        excludeCadastroId = id,
-                    )
-                }
-                else -> null
-            }
-
-            if (existingAfterConflict != null && resolveDraftConflict) {
-                if (existingAfterConflict.id == id) {
-                    Log.w(
-                        logTag,
-                        "updateCadastro encontrou conflito pendente com o mesmo id=$id; retornando detalhe atual sem reaplicar patch.",
-                    )
-                    return fetchCadastroDetalhe(session, id)
-                }
-                Log.w(
-                    logTag,
-                    "updateCadastro detectou conflito de pendente duplicado para id=$id; reaplicando no pendente existente id=${existingAfterConflict.id}.",
-                    throwable,
-                )
-                patchCadastroById(session, existingAfterConflict.id, payloadComCreatedBy)
-                return fetchCadastroDetalhe(session, existingAfterConflict.id)
-            }
-            if (!resolveDraftConflict && isDuplicateDraftConstraintError(throwable)) {
-                Log.w(
-                    logTag,
-                    "updateCadastro autosave best-effort ignorando conflito id=$id tipoCadastro=$tipoCadastro cpfLookup=$cpfLookup msg=${throwable.message}",
-                )
-                return fetchCadastroDetalhe(session, id)
-            }
-            Log.w(
-                logTag,
-                "updateCadastro recebeu violacao de unicidade mas nao encontrou pendente para reconciliar id=$id tipoCadastro=$tipoCadastro cpfLookup=$cpfLookup msg=${throwable.message}",
-            )
-            throw throwable
-        }
-
-        return fetchCadastroDetalhe(session, id)
+        // Uma falha de PATCH nunca autoriza gravar em outro cadastro ou usar dados antigos.
+        return patchCadastroById(session, id, payloadComCreatedBy)
     }
 
     private suspend fun patchCadastroById(
         session: SavedSession,
         id: String,
         payload: JsonObject,
-    ) {
-        client.safePost<JsonElement>(
+    ): CadastroDetalhe {
+        val rows = client.safePatch<List<CadastroDetalhe>>(
             url = "${AppConfig.supabaseUrl}/rest/v1/cadastros?id=eq.$id",
             json = json,
             body = payload,
@@ -1402,20 +1312,12 @@ class CadastroWorkflowRepository(
             header("Prefer", "return=representation")
             header("Content-Profile", "public")
             header("Accept-Profile", "public")
-            method = io.ktor.http.HttpMethod.Patch
-            contentType(ContentType.Application.Json)
         }
-    }
-
-    private fun extractCadastroCpfFromPayload(payload: JsonObject): String {
-        val fromRoot = payload["cpf"]?.jsonPrimitive?.contentOrNull?.filter(Char::isDigit).orEmpty()
-        if (fromRoot.length == 11) return fromRoot
-
-        val dependentes = runCatching { payload["dependentes"]?.jsonArray }.getOrNull() ?: return ""
-        val titular = dependentes.firstOrNull() ?: return ""
-        val titularObj = runCatching { titular.jsonObject }.getOrNull() ?: return ""
-        val fromTitular = titularObj["cpf"]?.jsonPrimitive?.contentOrNull?.filter(Char::isDigit).orEmpty()
-        return if (fromTitular.length == 11) fromTitular else ""
+        return rows.singleOrNull()?.takeIf { it.id == id }
+            ?: throw IllegalStateException(
+                "Atualizacao nao confirmada para cadastro=$id: PATCH retornou ${rows.size} registro(s), " +
+                    "ids=${rows.map { it.id }}. O envio foi interrompido.",
+            )
     }
 
     private suspend fun findPendingInclusaoByResponsavelCpf(
@@ -1525,35 +1427,14 @@ class CadastroWorkflowRepository(
         }
     }
 
-    suspend fun resolvePendingCadastroConflictIdByCpf(
-        session: SavedSession,
-        currentUserId: String,
-        cpfDigits: String,
-        excludeCadastroId: String? = null,
-    ): String? {
-        return resolvePendingCadastroConflictByCpf(
-            session = session,
-            currentUserId = currentUserId,
-            cpfDigits = cpfDigits,
-            excludeCadastroId = excludeCadastroId,
-        )?.id
-    }
-
     suspend fun inspectCpfExistente(
         session: SavedSession,
         userId: String,
         cpf: String,
-    ): CheckCpfExistenteResponse? {
-        val normalizedCpf = normalizeCpfDigits(cpf) ?: return null
-        return runCatching {
-            checkCpfExistente(
-                session = session,
-                userId = userId,
-                cpf = normalizedCpf,
-            )
-        }.onFailure { throwable ->
-            Log.w(logTag, "inspectCpfExistente falhou cpf=$normalizedCpf", throwable)
-        }.getOrNull()
+    ): CheckCpfExistenteResponse {
+        val normalizedCpf = normalizeCpfDigits(cpf)
+            ?: throw IllegalArgumentException("CPF invalido para consultar pendencia.")
+        return checkCpfExistente(session, userId, normalizedCpf)
     }
 
     suspend fun createCadastroDraft(
@@ -1596,17 +1477,7 @@ class CadastroWorkflowRepository(
                 put("created_by", profileId)
                 profile.teamId?.let { put("team_id", it) }
             }
-            val updatedRows = client.safePost<List<CadastroDetalhe>>(
-                url = "${AppConfig.supabaseUrl}/rest/v1/cadastros?id=eq.${existing.id}",
-                json = json,
-                body = updatePayload,
-            ) {
-                applyAuthHeaders(session)
-                header("Prefer", "return=representation")
-                method = io.ktor.http.HttpMethod.Patch
-                contentType(ContentType.Application.Json)
-            }
-            fetchCadastroDetalhe(session, updatedRows.firstOrNull()?.id ?: existing.id)
+            patchCadastroById(session, existing.id, updatePayload)
         } else {
             val insertPayload = buildJsonObject {
                 payload.forEach { (key, value) -> put(key, value) }
@@ -2077,16 +1948,7 @@ class CadastroWorkflowRepository(
                 put("created_by", profileId)
                 profile.teamId?.let { put("team_id", it) }
             }
-            client.safePost<List<CadastroDetalhe>>(
-                url = "${AppConfig.supabaseUrl}/rest/v1/cadastros?id=eq.${existing.id}",
-                json = json,
-                body = updatePayload,
-            ) {
-                applyAuthHeaders(session)
-                header("Prefer", "return=representation")
-                method = io.ktor.http.HttpMethod.Patch
-                contentType(ContentType.Application.Json)
-            }.firstOrNull() ?: fetchCadastroDetalhe(session, existing.id)
+            patchCadastroById(session, existing.id, updatePayload)
         } else {
             val insertPayload = buildJsonObject {
                 payload.forEach { (key, value) -> put(key, value) }
