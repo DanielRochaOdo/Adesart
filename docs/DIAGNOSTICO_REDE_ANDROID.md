@@ -93,6 +93,32 @@ OkHttp/Ktor ate a mensagem do usuario, sem replay do POST.
 Esta coleta e especifica da infraestrutura Android. Web/iOS, shared mobile,
 contratos de negocio, Edge Functions e migrations nao sao alterados.
 
+## Atualizacao da lista e segundo plano
+
+Coleta de 03/12/2026, app 1.0.160, Samsung SM-A156M / Android 16:
+o erro da lista das 14:48:17 ocorreu em 408 ms, com
+`SocketException: Software caused connection abort`, nao por timeout.
+Na coleta seguinte, consultas periodicas continuavam a cada 25 segundos em
+segundo plano. As falhas DNS tinham `active_network=none`; o netpolicy do
+aparelho registrou `effective=APP_BACKGROUND` para o UID do aplicativo.
+Isso identifica um problema de ciclo de vida nas leituras; nao prova a causa
+de todos os erros historicos de DNS ou de envio ao ERP.
+
+MainActivity informa onStart/onStop ao AppViewModel. A sincronizacao da lista
+so funciona enquanto a Activity esta visivel, autenticada e na aba Cadastros.
+Ao sair, cancela somente as leituras da lista e limpa o indicador de carregamento.
+Ao voltar, inicia uma nova leitura; erros reais continuam registrados e visiveis
+ate uma consulta bem-sucedida. Envios e salvamentos nao sao cancelados nem
+repetidos por essa transicao. Uma conclusao em segundo plano pode invalidar a
+lista, mas sua recarga aguarda o retorno da Activity.
+
+Validacao em aparelho: abrir Cadastros, ir para Inicio por 30 segundos e voltar.
+Na versao corrigida, os logs de visibilidade devem delimitar a pausa, sem GETs
+periodicos da lista durante a pausa, e uma nova consulta ao voltar. O script
+de coleta inclui a tag VendaMaisApp em nivel INFO para registrar essas transicoes.
+Esta correcao e exclusiva do ciclo de vida Android; nao altera contratos de
+negocio, Web, host iOS, shared mobile, Edge Functions ou migrations.
+
 Referencias:
 
 - [OkHttp 4.12.0: Dns.SYSTEM](https://github.com/square/okhttp/blob/parent-4.12.0/okhttp/src/main/kotlin/okhttp3/Dns.kt)

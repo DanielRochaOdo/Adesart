@@ -266,6 +266,7 @@ class AppViewModel(
     private val appContextForCompression: Context? = null,
 ) : ViewModel() {
     private val logTag = "VendaMaisApp"
+    private var appVisible = false
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
@@ -3762,6 +3763,12 @@ class AppViewModel(
 
     /** Leitura independente: nunca modifica o resultado de uma escrita confirmada. */
     fun reloadCadastros(invalidate: Boolean = false) {
+        if (!appVisible) {
+            if (invalidate) {
+                _uiState.update { it.copy(cadastros = emptyList(), cadastrosLoaded = false) }
+            }
+            return
+        }
         val session = currentSession ?: return
         if (!invalidate && cadastrosLoadJob?.isActive == true) return
         // Cancela somente leituras. Um snapshot iniciado antes de uma gravacao
@@ -3808,9 +3815,16 @@ class AppViewModel(
         }
     }
 
+    fun setAppVisible(visible: Boolean) {
+        if (appVisible == visible) return
+        appVisible = visible
+        Log.i(logTag, "Visibilidade do app=$visible; sincronizacao de leitura sera reavaliada")
+        updateCadastrosSyncState()
+    }
+
     private fun updateCadastrosSyncState() {
         val shouldSync =
-            currentSession != null &&
+            appVisible && currentSession != null &&
                 _uiState.value.isAuthenticated &&
                 _uiState.value.activeTab == MainTab.CADASTROS
         if (shouldSync) {
@@ -3835,6 +3849,7 @@ class AppViewModel(
         cadastrosSyncJob = null
         cadastrosLoadJob?.cancel()
         cadastrosLoadJob = null
+        _uiState.update { it.copy(cadastrosLoading = false) }
     }
 
     private fun ensureAdminResourcesLoaded(force: Boolean = false) {

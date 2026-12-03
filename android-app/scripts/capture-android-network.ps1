@@ -43,7 +43,7 @@ $metadata | Set-Content -LiteralPath (Join-Path $captureDirectory "device.txt") 
 # Apenas o processo do app e suas tags de diagnostico; sem dumps globais do aparelho.
 $logLines = @(Invoke-AdbChecked @(
     "logcat", "-d", "-v", "threadtime", "--pid=$processIdText",
-    "VendaMaisNetwork:W", "VendaMaisApp:W", "CadastroWorkflowRepository:W", "CadastroDraftTrace:W", "*:S"
+    "VendaMaisNetwork:W", "VendaMaisApp:I", "CadastroWorkflowRepository:W", "CadastroDraftTrace:W", "*:S"
 ))
 $logLines | Set-Content -LiteralPath (Join-Path $captureDirectory "network.log") -Encoding UTF8
 if (-not ($logLines | Select-String -Pattern 'UnknownHostException|DnsResolutionException|SupabaseTransportException|SocketTimeout|Unable to resolve host')) {
