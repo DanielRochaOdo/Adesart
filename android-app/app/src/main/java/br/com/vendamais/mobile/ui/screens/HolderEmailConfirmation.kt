@@ -21,8 +21,6 @@ class HolderEmailConfirmationState {
     suspend fun confirm(email: String): String? = suspendCancellableCoroutine { continuation ->
         if (pending != null) {
             continuation.resume(null)
-        } else if (email.isBlank()) {
-            continuation.resume("")
         } else {
             pending = continuation
             initialEmail = email

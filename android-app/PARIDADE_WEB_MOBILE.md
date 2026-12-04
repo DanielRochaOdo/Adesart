@@ -127,8 +127,8 @@ for alterada.
 
 ## Aceite e e-mail na conclusao interna
 
-Web e Android exigem e-mail do titular em nova adesao e inclusao; iOS utiliza o Web canonico.
-Quando houver e-mail, ambos os fluxos exibem modal com o e-mail principal, permitindo corrigir e confirmar antes de concluir.
+Web e Android permitem e-mail opcional do titular em nova adesao e inclusao; iOS utiliza o Web canonico.
+Ambos os fluxos sempre exibem a modal, com o e-mail principal quando informado, permitindo corrigir e confirmar antes de concluir.
 Nova adesao nunca seleciona o primeiro contato no lugar do principal. Inclusao usa o endereco do titular informado no formulario.
 Marcar um telefone como principal preserva o e-mail principal nos dois clientes. No Web (tambem usado pelo iOS), carregar os contatos do cadastro e receber uma consulta de CEP nao pode apagar a selecao atual do e-mail.
 Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. Clientes com e-mail preenchido sem confirmacao sao bloqueados com orientacao de atualizacao. O backend prepara
@@ -138,4 +138,4 @@ Aceite digital removido dos dois fluxos internos: enviam os documentos anexados 
 sem transformar uma adesao concluida em falha de cadastro. Shared/iOS nao possuem SMTP,
 geracao de PDF nem regras locais de cobertura. Contrato detalhado em `contracts/business-rules/cadastro.md`.
 
-E-mail vazio e permitido em nova adesao e inclusao: Web, Android e iOS concluem sem envio. A resposta canonica `welcomeDelivery.status=skipped` representa dispensa, nao falha. O endereco preenchido continua exigindo validade e confirmacao.
+E-mail vazio e permitido em nova adesao e inclusao: Web, Android e iOS exigem a escolha explicita de Concluir sem e-mail na modal e concluem sem envio. A resposta canonica `welcomeDelivery.status=skipped` representa dispensa, nao falha. O endereco preenchido continua exigindo validade e confirmacao.

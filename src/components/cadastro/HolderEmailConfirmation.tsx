@@ -48,7 +48,6 @@ export function useHolderEmailConfirmation() {
   return {
     confirmHolderEmail: (email: string) => new Promise<string | null>(resolve => {
       if (pending.current) { resolve(null); return; }
-      if (!email.trim()) { resolve(''); return; }
       pending.current = resolve;
       setInitialEmail(email);
     }),
