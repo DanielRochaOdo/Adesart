@@ -18,9 +18,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const mountedRef = useRef(true);
+  const authStateRef = useRef<{ user: User | null; profile: Profile | null }>({ user: null, profile: null });
+  const authRevisionRef = useRef(0);
+  const sessionSyncRef = useRef<{
+    userId: string;
+    revision: number;
+    result: Promise<{ user: User; profile: Profile } | null>;
+  } | null>(null);
+  const isCurrent = (revision: number) => mountedRef.current && authRevisionRef.current === revision;
 
   const setAuthState = (nextUser: User | null, nextProfile: Profile | null) => {
     if (!mountedRef.current) return;
+    authStateRef.current = { user: nextUser, profile: nextProfile };
     setUser(prev => (prev?.id === nextUser?.id ? prev : nextUser));
     setProfile(prev => {
       if (
@@ -52,17 +61,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data;
   };
 
-  const clearLocalSession = async () => {
+  const clearLocalSession = async (revision: number) => {
+    if (!isCurrent(revision)) return;
     const { error } = await supabase.auth.signOut({ scope: 'local' });
 
     if (error) {
       console.error('Error clearing local session:', error);
     }
 
-    setAuthState(null, null);
+    if (isCurrent(revision)) setAuthState(null, null);
   };
 
-  const syncSession = async (session: Session | null) => {
+  const syncSession = async (session: Session | null, revision: number) => {
+    if (!isCurrent(revision)) return null;
     const nextUser = session?.user ?? null;
 
     if (!nextUser) {
@@ -71,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const profileData = await fetchProfile(nextUser.id);
+    if (!isCurrent(revision)) return null;
 
     if (!profileData) {
       setAuthState(null, null);
@@ -82,31 +94,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const refreshProfile = async () => {
-    if (user) {
-      const profileData = await fetchProfile(user.id);
-      setAuthState(user, profileData);
+    const currentUser = authStateRef.current.user;
+    if (currentUser) {
+      const revision = ++authRevisionRef.current;
+      const profileData = await fetchProfile(currentUser.id);
+      if (isCurrent(revision)) setAuthState(currentUser, profileData);
     }
   };
 
   useEffect(() => {
     mountedRef.current = true;
+    const initializationRevision = ++authRevisionRef.current;
 
     const initializeAuth = async () => {
       try {
         const { data: { session }, error } = await supabase.auth.getSession();
+        if (!isCurrent(initializationRevision)) return;
 
         if (error) {
           console.error('Error restoring session:', error);
-          await clearLocalSession();
+          await clearLocalSession(initializationRevision);
           return;
         }
 
-        await syncSession(session);
+        await syncSession(session, initializationRevision);
       } catch (error) {
+        if (!isCurrent(initializationRevision)) return;
         console.error('Unexpected error restoring session:', error);
-        await clearLocalSession();
+        await clearLocalSession(initializationRevision);
       } finally {
-        if (mountedRef.current) {
+        if (isCurrent(initializationRevision)) {
           setLoading(false);
         }
       }
@@ -118,30 +135,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void (async () => {
         if (!mountedRef.current) return;
 
-        if (event === 'SIGNED_OUT') {
+        if (event === 'TOKEN_REFRESHED' && session?.user && session.user.id === authStateRef.current.user?.id && authStateRef.current.profile) {
+          setUser(prev => (prev?.id === session.user.id ? prev : session.user));
+          return;
+        }
+
+        const revision = ++authRevisionRef.current;
+        if (event === 'SIGNED_OUT' || !session?.user) {
+          sessionSyncRef.current = null;
           setAuthState(null, null);
           setLoading(false);
           return;
         }
 
-        if (event === 'TOKEN_REFRESHED') {
-          if (!session?.user) {
-            setAuthState(null, null);
-          } else if (mountedRef.current) {
-            setUser(prev => (prev?.id === session.user.id ? prev : session.user));
-          }
-          return;
+        // Chrome emits a visibility change when returning from the file picker.
+        // Supabase can emit SIGNED_IN for that same session. Revalidate its
+        // profile without unmounting the form and discarding the selected file.
+        const sameIdentity = authStateRef.current.user?.id === session.user.id && Boolean(authStateRef.current.profile);
+        if (!sameIdentity) {
+          setAuthState(null, null);
+          setLoading(true);
         }
 
-        setLoading(true);
-
         try {
-          await syncSession(session);
+          const result = syncSession(session, revision);
+          sessionSyncRef.current = { userId: session.user.id, revision, result };
+          await result;
         } catch (error) {
+          if (!isCurrent(revision)) return;
           console.error('Error syncing auth state:', error);
-          await clearLocalSession();
+          await clearLocalSession(revision);
         } finally {
-          if (mountedRef.current) {
+          if (isCurrent(revision)) {
             setLoading(false);
           }
         }
@@ -150,42 +175,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mountedRef.current = false;
+      ++authRevisionRef.current;
       subscription.unsubscribe();
     };
   }, []);
 
   const signIn = async (email: string, password: string, rememberConnected: boolean) => {
+    const revision = ++authRevisionRef.current;
     setLoading(true);
     setRememberConnectedPreference(rememberConnected);
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error) {
-      setLoading(false);
-      throw error;
-    }
-
-    if (data.user) {
-      const profileData = await fetchProfile(data.user.id);
-
-      if (!profileData) {
-        await clearLocalSession();
-        setLoading(false);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      // SIGNED_IN is emitted before the SDK resolves this request. Await its
+      // existing profile validation so explicit login still reports failures.
+      const eventSync = sessionSyncRef.current;
+      const loginRevision = isCurrent(revision) ? revision : eventSync?.revision;
+      if (loginRevision === undefined || !isCurrent(loginRevision)) return;
+      if (loginRevision !== revision && eventSync?.userId !== data.user?.id) return;
+      const synced = await (loginRevision === revision
+        ? syncSession(data.session, revision)
+        : eventSync!.result);
+      if (isCurrent(loginRevision) && !synced) {
+        await clearLocalSession(loginRevision);
         throw new Error('Profile not found for authenticated user');
       }
-
-      setAuthState(data.user, profileData);
+    } finally {
+      if (isCurrent(revision)) setLoading(false);
     }
-
-    setLoading(false);
   };
 
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut();
-    if (error) throw error;
-    setAuthState(null, null);
+    const revision = ++authRevisionRef.current;
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      if (isCurrent(revision)) setAuthState(null, null);
+    } finally {
+      if (isCurrent(revision)) setLoading(false);
+    }
   };
 
   return (

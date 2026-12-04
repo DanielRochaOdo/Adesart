@@ -1,3 +1,5 @@
+import type { RetainedAttachmentFile } from './attachmentTransfer';
+
 const DB_NAME = 'adesart-pending-files';
 const STORE_NAME = 'files';
 
@@ -11,6 +13,7 @@ interface PendingFileRecord {
   type: string;
   lastModified: number;
   createdAt: number;
+  uploadOperationId?: string;
 }
 
 function buildRecordId(userId: string, modalName: string, slotKey: string) {
@@ -49,7 +52,11 @@ async function withStore<T>(
       reject(transaction.error);
     };
 
-    handler(store, resolve, reject);
+    // A successful request is not durable until its transaction commits.
+    let result: T;
+    transaction.oncomplete = () => { db.close(); resolve(result); };
+    transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error('A gravação local do arquivo foi cancelada.')); };
+    handler(store, (value) => { result = value; }, reject);
   });
 }
 
@@ -69,6 +76,7 @@ export async function savePendingFile(
     type: file.type,
     lastModified: file.lastModified,
     createdAt: Date.now(),
+    uploadOperationId: (file as RetainedAttachmentFile).uploadOperationId,
   };
 
   await withStore<void>('readwrite', (store, resolve, reject) => {
@@ -93,10 +101,12 @@ export async function loadPendingFile(
     return null;
   }
 
-  return new File([record.file], record.name, {
+  const file: RetainedAttachmentFile = new File([record.file], record.name, {
     type: record.type,
     lastModified: record.lastModified,
   });
+  file.uploadOperationId = record.uploadOperationId;
+  return file;
 }
 
 export async function clearPendingFile(userId: string, modalName: string, slotKey: string) {

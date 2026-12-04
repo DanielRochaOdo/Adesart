@@ -17,7 +17,10 @@ import { EmpresaSearchCard } from './EmpresaSearchCard';
 import { LemmitLimitModal } from './LemmitLimitModal';
 import { SelectStatusModal } from './SelectStatusModal';
 import { EmpresaNaoIdentificadaModal } from './EmpresaNaoIdentificadaModal';
-import { ERP_MAX_FILE_SIZE, uploadToStorage, UploadedFile, validateFile } from '../../utils/uploadFile';
+import { ERP_MAX_FILE_SIZE, UploadedFile, validateFile } from '../../utils/uploadFile';
+import { useAttachmentUploads } from '../../hooks/useAttachmentUploads';
+import { AttachmentUploadStatus } from './AttachmentUploadStatus';
+import { retainSelectedFile } from '../../utils/retainSelectedFile';
 import { compressFileForErp } from '../../utils/compressErpFile';
 import { clearDraft, loadDraft, saveBeforeFilePicker, saveDraft } from '../../utils/draftStorage';
 import { refreshLinkPendingReadiness } from '../../lib/linkPending';
@@ -120,6 +123,15 @@ const isMenorDeIdade = (dataNascimento?: string) => {
 };
 
 export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess }: ContinuarInclusaoDependenteModalProps) {
+  const uploads = useAttachmentUploads();
+  const removalLockRef = useRef(false);
+  const [removendoArquivo, setRemovendoArquivo] = useState(false);
+  const [originalFileRemoved, setOriginalFileRemoved] = useState(false);
+  const originalCadastroFile = originalFileRemoved ? null : cadastro.arquivo_path;
+  const attachmentBusy = uploads.isBusy || removendoArquivo;
+  const uploadsRef = useRef(uploads);
+  uploadsRef.current = uploads;
+  const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const { confirmHolderEmail, emailConfirmationDialog } = useHolderEmailConfirmation();
   const draftHydratedRef = useRef(false);
   const restoredDraftRef = useRef(false);
@@ -222,6 +234,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
 
   const buildDraftPayload = () => ({
     titularEmail,
+    originalFileRemoved,
     dependentes: dependentesRef.current,
     selectedVendedor,
     selectedAdesionista,
@@ -246,6 +259,9 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       );
     }
   };
+
+  const persistDraftRef = useRef(persistContinuarDraftSnapshot);
+  persistDraftRef.current = persistContinuarDraftSnapshot;
 
   const handleBeforeFilePicker = () => {
     if (profile?.id && draftHydratedRef.current) {
@@ -285,8 +301,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     }
   };
 
-  const buildCadastroUpdateData = () => {
-    const dependentesData = dependentesRef.current.map(dep => ({
+  const buildCadastroUpdateData = (dependentesSnapshot = dependentesRef.current) => {
+    const dependentesData = dependentesSnapshot.map(dep => ({
       nome: dep.nome,
       cpf: dep.cpf,
       data_nascimento: dep.dataNascimento,
@@ -408,8 +424,11 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     const draft = loadDraft('continuar-inclusao-dependente-modal', profile.id, cadastro.id) as any;
     if (draft) {
       restoredDraftRef.current = true;
+      setOriginalFileRemoved(draft.originalFileRemoved === true);
       if (typeof draft.titularEmail === "string") setTitularEmail(draft.titularEmail);
-      setDependentesState(draft.dependentes || []);
+      setDependentesState((draft.dependentes || []).map((dep: DependenteForm) => ({
+        ...dep, id: dep.id || crypto.randomUUID(), uploadingFile: false,
+      })));
       setSelectedVendedor(draft.selectedVendedor || cadastro.vendedor_id || '');
       setSelectedAdesionista(draft.selectedAdesionista || cadastro.adesionista_id || '');
       setSelectedEmpresa(draft.selectedEmpresa || null);
@@ -429,7 +448,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     }
 
     saveDraft('continuar-inclusao-dependente-modal', buildDraftPayload(), profile.id, cadastro.id);
-  }, [profile?.id, cadastro.id, titularEmail, dependentes, selectedVendedor, selectedAdesionista, selectedEmpresa, empresaCodigo, empresaNome, empresaObservacao, planosEmpresa, currentStep]);
+  }, [profile?.id, cadastro.id, originalFileRemoved, titularEmail, dependentes, selectedVendedor, selectedAdesionista, selectedEmpresa, empresaCodigo, empresaNome, empresaObservacao, planosEmpresa, currentStep]);
 
   useEffect(() => {
     dependentesRef.current = dependentes;
@@ -444,8 +463,6 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     if (pendingRecoverySignatureRef.current === signature) {
       return;
     }
-    pendingRecoverySignatureRef.current = signature;
-
     let cancelled = false;
 
     const recoverPendingUploads = async () => {
@@ -455,7 +472,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         }
 
         const dependente = dependentesRef.current[index];
-        if (dependente?.arquivo) {
+        if (!dependente || uploadsRef.current.states[dependente.id]) {
           continue;
         }
 
@@ -470,12 +487,15 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             continue;
           }
 
-          setSuccess('Retomando upload do arquivo apos recarregamento...');
-          await uploadDependenteFile(index, pendingFile);
+          const currentIndex = dependentesRef.current.findIndex((dep) => dep.id === dependente.id);
+          if (currentIndex < 0 || uploadsRef.current.states[dependente.id]) continue;
+          await uploadDependenteFile(currentIndex, pendingFile, false);
         } catch (err) {
           console.error('Erro ao retomar upload pendente:', err);
+          setError('Não foi possível recuperar o arquivo salvo neste navegador. Selecione o arquivo novamente.');
         }
       }
+      if (!cancelled) pendingRecoverySignatureRef.current = signature;
     };
 
     void recoverPendingUploads();
@@ -650,6 +670,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleCpfChange = async (index: number, value: string) => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     const formatted = formatCPF(value);
     const cpfLimpo = removeCPFMask(formatted);
 
@@ -802,6 +823,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handlePlanoChange = (index: number, planoId: number) => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     const planoEncontrado = planosEmpresa.find((p: any) => p.Plano === planoId);
     const planoMap = planos.find((pm) => pm.plano_id === planoId);
     const valor = planoMap?.regra_valor === 'titular'
@@ -822,105 +844,71 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     }));
   };
 
-  const uploadDependenteFile = async (index: number, file: File) => {
-    if (!profile?.id) {
-      throw new Error('UsuÃ¡rio nÃ£o autenticado');
+  const uploadDependenteFile = async (index: number, file: File, autoStart = true): Promise<boolean> => {
+    const dependente = dependentesRef.current[index];
+    if (!profile?.id || !dependente) {
+      setError('Não foi possível identificar o usuário ou dependente para anexar o arquivo.');
+      return false;
     }
-
-    try {
-      await savePendingFile(profile.id, 'continuar-inclusao-dependente-modal', getPendingFileSlotKey(index), file);
-    } catch (err) {
-      console.warn('Erro ao persistir arquivo pendente antes do upload:', err);
-    }
-
-    const dependentesEmUpload = dependentesRef.current.map((dep, idx) =>
-      idx === index ? { ...dep, uploadingFile: true } : dep
-    );
-    setDependentesState(dependentesEmUpload);
-    persistContinuarDraftSnapshot(dependentesEmUpload);
+    const userId = profile.id;
+    const key = dependente.id;
+    const slotKey = getPendingFileSlotKey(index);
     setError('');
-
-    try {
-      const dependente = dependentesRef.current[index];
-      const isLinkPending = Boolean(cadastro.link_pendencia_id);
-      if (dependente.arquivo?.path && !isLinkPending) {
-        try {
-          await supabase.storage
-            .from('cadastros-temp-files')
-            .remove([dependente.arquivo.path]);
-        } catch (err) {
-          console.error('Erro ao remover arquivo anterior:', err);
+    setSuccess('');
+    return uploads.start(key, file, {
+      userId,
+      bucket: 'cadastros-temp-files',
+      prefix: `dependentes-continuar/${cadastro.id}/${key}`,
+      autoStart,
+      onPrepared: (preparedFile) => savePendingFile(userId, 'continuar-inclusao-dependente-modal', slotKey, preparedFile),
+      onUploaded: async (uploadedFile, preparedFile) => {
+        const current = dependentesRef.current.find((dep) => dep.id === key);
+        if (!current) throw new Error('O dependente foi removido antes de vincular o arquivo.');
+        if (cadastro.link_pendencia_id) {
+          const { error: versionError } = await supabase
+            .from('link_pendencia_files')
+            .upsert({
+              link_pendencia_id: cadastro.link_pendencia_id,
+              cadastro_id: cadastro.id,
+              bucket: 'cadastros-temp-files',
+              arquivo_path: uploadedFile.path,
+              arquivo_nome: uploadedFile.nome,
+              mime_type: uploadedFile.mime || preparedFile.type,
+              file_size_bytes: uploadedFile.size,
+              target_dependente_cpf: removeCPFMask(current.cpf) || null,
+              target_dependente_nome: current.nome || null,
+              uploaded_by: userId,
+            }, { onConflict: 'link_pendencia_id,bucket,arquivo_path', ignoreDuplicates: true });
+          if (versionError) throw versionError;
         }
-      }
-
-      const cpfLimpo = removeCPFMask(dependente.cpf);
-      const cpfArquivo = cpfLimpo && cpfLimpo.trim() ? cpfLimpo : cadastro.id;
-      const prefix = `dependentes-continuar/${cadastro.id}/${cpfArquivo}`;
-
-      const uploadedFile = await uploadToStorage(
-        file,
-        profile.id,
-        'cadastros-temp-files',
-        prefix
-      );
-
-      if (cadastro.link_pendencia_id) {
-        const { error: versionError } = await supabase
-          .from('link_pendencia_files')
-          .insert({
-            link_pendencia_id: cadastro.link_pendencia_id,
-            cadastro_id: cadastro.id,
-            bucket: 'cadastros-temp-files',
-            arquivo_path: uploadedFile.path,
-            arquivo_nome: uploadedFile.nome,
-            mime_type: uploadedFile.mime || file.type || 'application/octet-stream',
-            file_size_bytes: uploadedFile.size || file.size || null,
-            target_dependente_cpf: cpfLimpo || null,
-            target_dependente_nome: dependente.nome || null,
-            uploaded_by: profile.id,
-          });
-        if (versionError) throw versionError;
-      }
-
-      const novosDependentes = dependentesRef.current.map((dep, idx) =>
-        idx === index ? { ...dep, arquivo: uploadedFile, uploadingFile: false } : dep
-      );
-      setDependentesState(novosDependentes);
-      persistContinuarDraftSnapshot(novosDependentes);
-
-      if (cadastro.link_pendencia_id) {
-        try {
+        const next = dependentesRef.current.map((dep) =>
+          dep.id === key ? { ...dep, arquivo: uploadedFile, uploadingFile: false } : dep
+        );
+        const { data: updatedCadastro, error: updateError } = await supabase
+          .from('cadastros')
+          .update({ dependentes: buildCadastroUpdateData(next).dependentes, updated_at: new Date().toISOString() })
+          .eq('id', cadastro.id)
+          .select('id')
+          .single();
+        if (updateError) throw updateError;
+        if (updatedCadastro?.id !== cadastro.id) throw new Error('O servidor não confirmou o cadastro atualizado.');
+        if (cadastro.link_pendencia_id) {
           await refreshLinkPendingReadiness(cadastro.link_pendencia_id, cadastro.id);
-        } catch (readinessError) {
-          console.warn('[ContinuarInclusaoDependenteModal] Anexo salvo, mas a prontidão não pôde ser recalculada:', readinessError);
         }
-      }
-
-      try {
-        await clearPendingFile(profile.id, 'continuar-inclusao-dependente-modal', getPendingFileSlotKey(index));
-      } catch (err) {
-        console.warn('Erro ao limpar arquivo pendente apos upload:', err);
-      }
-
-      setSuccess(cadastro.link_pendencia_id
-        ? 'Arquivo anexado e preservado no histórico da solicitação!'
-        : 'Arquivo carregado com sucesso!');
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Erro ao fazer upload:', err);
-      const errorMessage = err instanceof Error ? err.message : 'Erro ao fazer upload do arquivo';
-      setError(errorMessage);
-
-      const dependentesComFalha = dependentesRef.current.map((dep, idx) =>
-        idx === index ? { ...dep, uploadingFile: false } : dep
-      );
-      setDependentesState(dependentesComFalha);
-      persistContinuarDraftSnapshot(dependentesComFalha);
-      throw err;
-    }
+        persistDraftRef.current(next);
+        setDependentesState(next);
+        try {
+          await clearPendingFile(userId, 'continuar-inclusao-dependente-modal', slotKey);
+        } catch (err) {
+          console.warn('Arquivo enviado, mas a cópia temporária não pôde ser removida:', err);
+          setError('Arquivo enviado. Não foi possível limpar sua cópia temporária neste navegador.');
+        }
+      },
+    });
   };
 
   const handleFileUpload = async (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    if (removalLockRef.current || attachmentBusy || compressingFile || loading || salvando || erpCompleted) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -930,11 +918,23 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     const validation = validateFile(file);
     if (!validation.valid) {
       if (file.size > ERP_MAX_FILE_SIZE) {
-        setPendingCompression({ index, file });
-        setError('O arquivo excede o limite de 5 MB aceito pelo ERP.');
+        setCompressingFile(true);
+        try {
+          const retained = await retainSelectedFile(file);
+          setPendingCompression({ index, file: retained });
+          setError('O arquivo excede o limite de 5 MB aceito pelo ERP.');
+        } catch (err) {
+          console.error('Falha ao ler a fotografia antes da compressao:', err);
+          setPendingCompression(null);
+          // The shared upload state exposes the failed selection and blocks completion.
+          await uploadDependenteFile(index, file);
+          setError(err instanceof Error ? err.message : 'Não foi possível acessar o arquivo selecionado. Selecione-o novamente.');
+        } finally {
+          setCompressingFile(false);
+        }
       } else {
         setPendingCompression(null);
-        setError(validation.error || 'Arquivo inválido');
+        await uploadDependenteFile(index, file);
       }
       e.target.value = '';
       return;
@@ -950,6 +950,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const adicionarDependente = () => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     setDependentesState(prev => [
       ...prev,
       {
@@ -970,30 +971,99 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     ]);
   };
 
+  const removerArquivo = async (dependentId: string, removeDependent = false): Promise<boolean> => {
+    if (removalLockRef.current || attachmentBusy || compressingFile || loading || salvando || erpCompleted) return false;
+    const index = dependentesRef.current.findIndex((dep) => dep.id === dependentId);
+    const dependente = dependentesRef.current[index];
+    if (!dependente) return false;
+    const slotKey = getPendingFileSlotKey(index);
+    removalLockRef.current = true;
+    setRemovendoArquivo(true);
+    setError('');
+    let detached = false;
+    try {
+      const next = removeDependent
+        ? dependentesRef.current.filter((dep) => dep.id !== dependentId)
+        : dependentesRef.current.map((dep) => dep.id === dependentId ? { ...dep, arquivo: null } : dep);
+      const { data: updatedCadastro, error: updateError } = await supabase
+        .from('cadastros')
+        .update({
+          dependentes: buildCadastroUpdateData(next).dependentes,
+          ...(index === 0 ? { arquivo_path: null } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', cadastro.id)
+        .select('id')
+        .single();
+      if (updateError) throw updateError;
+      if (updatedCadastro?.id !== cadastro.id) throw new Error('O servidor não confirmou a desvinculação do arquivo.');
+      if (index === 0) setOriginalFileRemoved(true);
+      persistDraftRef.current(next);
+      setDependentesState(next);
+      uploads.clear(dependentId);
+      setPendingCompression(null);
+      detached = true;
+      if (profile?.id) {
+        try {
+          await clearPendingFile(profile.id, 'continuar-inclusao-dependente-modal', slotKey);
+        } catch (cause) {
+          console.error('[ContinuarInclusaoDependenteModal] Falha ao limpar copia local desvinculada.', { dependentId, cause });
+          setError(`Anexo desvinculado, mas não foi possível limpar a cópia local: ${(cause as { message?: string })?.message || String(cause)}`);
+        }
+      }
+      if (dependente.arquivo?.path && !cadastro.link_pendencia_id) {
+        const { error: removeError } = await supabase.storage.from('cadastros-temp-files').remove([dependente.arquivo.path]);
+        if (removeError) throw removeError;
+      }
+      if (cadastro.link_pendencia_id) {
+        try {
+          await refreshLinkPendingReadiness(cadastro.link_pendencia_id, cadastro.id);
+        } catch (cause) {
+          console.error('[ContinuarInclusaoDependenteModal] Falha ao recalcular prontidao apos desvincular anexo.', { dependentId, cause });
+          setError(`Anexo desvinculado, mas não foi possível atualizar a prontidão da solicitação: ${(cause as { message?: string })?.message || String(cause)}`);
+        }
+      }
+      return true;
+    } catch (cause) {
+      console.error('[ContinuarInclusaoDependenteModal] Falha ao remover arquivo.', { dependentId, detached, cause });
+      const detail = (cause as { message?: string })?.message || String(cause);
+      setError(detached
+        ? `Anexo desvinculado, mas não foi possível remover a cópia do armazenamento: ${detail}`
+        : `Não foi possível desvincular o arquivo: ${detail}. Tente remover novamente.`);
+      return false;
+    } finally {
+      removalLockRef.current = false;
+      setRemovendoArquivo(false);
+    }
+  };
+
   const removerDependente = (index: number) => {
-    if (dependentes.length === 1) {
+    if (dependentesRef.current.length === 1) {
       setError('É necessário ter pelo menos um dependente');
       return;
     }
-    setDependentesState(prev => prev.filter((_, idx) => idx !== index));
+    const dependente = dependentesRef.current[index];
+    if (dependente) void removerArquivo(dependente.id, true);
   };
 
   const updateDependente = (index: number, field: keyof DependenteForm, value: any) => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     setDependentesState(prev => prev.map((dep, idx) =>
       idx === index ? { ...dep, [field]: value } : dep
     ));
   };
 
   const handleCompressPendingFile = async () => {
-    if (!pendingCompression || compressingFile || dependentesRef.current.some((dep) => dep.uploadingFile)) return;
+    if (!pendingCompression || compressingFile || attachmentBusy) return;
 
     setCompressingFile(true);
     setError('');
     try {
       const originalSize = pendingCompression.file.size;
       const compressed = await compressFileForErp(pendingCompression.file);
-      await uploadDependenteFile(pendingCompression.index, compressed);
+      const uploaded = await uploadDependenteFile(pendingCompression.index, compressed);
       setPendingCompression(null);
+      if (!uploaded) return;
       setSuccess(
         `Arquivo comprimido de ${(originalSize / 1024 / 1024).toFixed(2)} MB para ${(compressed.size / 1024 / 1024).toFixed(2)} MB e anexado com sucesso!`,
       );
@@ -1074,6 +1144,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleRequestClose = () => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     setPendingClose(true);
     setShowSelectStatusModal(true);
   };
@@ -1105,6 +1176,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleSalvarRascunho = async () => {
+    if (removalLockRef.current || attachmentBusy || uploads.hasPending || Boolean(pendingCompression) || compressingFile) return;
     setSalvando(true);
     setError('');
     setSuccess('');
@@ -1125,7 +1197,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleSubmit = async () => {
-    if (erpCompleted) return;
+    if (removalLockRef.current || erpCompleted || attachmentBusy || uploads.hasPending || Boolean(pendingCompression) || compressingFile) return;
     setError('');
     setSuccess('');
 
@@ -1181,7 +1253,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       }
 
       if (!dep.arquivo) {
-        if (i === 0 && cadastro.arquivo_path) {
+        if (i === 0 && originalCadastroFile) {
         } else {
           setError(`Dependente ${i + 1}: Arquivo é obrigatório`);
           return;
@@ -1274,7 +1346,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         titularEmail: confirmedEmail,
         titularEmailConfirmed: !isLinkPending,
         emailDocuments: dependentesAtuais.map((dep, index) => ({
-          path: dep.arquivo?.path || (index === 0 ? cadastro.arquivo_path : ''),
+          path: dep.arquivo?.path || (index === 0 ? originalCadastroFile : ''),
           name: dep.arquivo?.nome || (index === 0 ? cadastro.arquivo_nome : ''),
         })),
         dados: {
@@ -1490,6 +1562,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleEmpresaSelected = async (empresa: Empresa) => {
+    if (removalLockRef.current || attachmentBusy || compressingFile) return;
     if (isLinkPending) {
       setError('A empresa de origem da solicitação por link não pode ser alterada.');
       return;
@@ -1625,7 +1698,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                   type="button"
                   variant="secondary"
                   onClick={handleCompressPendingFile}
-                  disabled={compressingFile || dependentes.some((dep) => dep.uploadingFile)}
+                  disabled={compressingFile || attachmentBusy}
                   className="w-full sm:w-auto"
                 >
                   {compressingFile ? (
@@ -1718,7 +1791,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                 onClick={adicionarDependente}
                 variant="secondary"
                 className="flex items-center gap-2"
-                disabled={loading}
+                disabled={attachmentBusy || compressingFile || loading}
               >
                 <Plus className="w-4 h-4" />
                 Adicionar Dependente
@@ -1732,6 +1805,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                   {dependentes.length > 1 && (
                     <button
                       onClick={() => removerDependente(index)}
+                      disabled={attachmentBusy || compressingFile || loading || salvando || erpCompleted}
                       className="text-red-600 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors"
                       title="Remover dependente"
                     >
@@ -1849,7 +1923,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                     <label className="block text-sm font-medium text-slate-700 mb-2">
                       Arquivo {config?.exigir_arquivo && <span className="text-red-500">*</span>}
                     </label>
-                    {(dep.arquivo || (index === 0 && cadastro.arquivo_path)) ? (
+                    {(dep.arquivo || (index === 0 && originalCadastroFile)) ? (
                       <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
                         <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                         <span className="text-sm text-emerald-700 flex-1">
@@ -1857,18 +1931,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                         </span>
                         {dep.arquivo && (
                           <button
-                            onClick={async () => {
-                              try {
-                                await supabase.storage
-                                  .from('cadastros-temp-files')
-                                  .remove([dep.arquivo!.path]);
-                              } catch (err) {
-                                console.error('Erro ao remover arquivo:', err);
-                              }
-                              setDependentesState(prev => prev.map((d, idx) =>
-                                idx === index ? { ...d, arquivo: null } : d
-                              ));
-                            }}
+                            onClick={() => { void removerArquivo(dep.id); }}
                             className="p-1 text-red-600 hover:bg-red-100 rounded transition-colors"
                             title="Remover arquivo"
                           >
@@ -1882,7 +1945,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                           type="file"
                           accept="image/jpeg,image/jpg,image/png,application/pdf"
                           onChange={(e) => handleFileUpload(index, e)}
-                          disabled={dep.uploadingFile}
+                          disabled={attachmentBusy || compressingFile || loading || salvando || erpCompleted}
                           className="hidden"
                           id={`file-upload-${index}`}
                         />
@@ -1964,7 +2027,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                   <label className="block text-sm font-medium text-slate-700 mb-2">
                     Arquivo <span className="text-red-500">*</span>
                   </label>
-                  {(dep.arquivo || (index === 0 && cadastro.arquivo_path)) ? (
+                  {(dep.arquivo || (index === 0 && originalCadastroFile)) && (
                     <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
                       <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                       <span className="text-sm text-emerald-700 flex-1">
@@ -1972,44 +2035,33 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                       </span>
                       {dep.arquivo && !cadastro.link_pendencia_id && (
                         <button
-                          onClick={async () => {
-                            try {
-                              await supabase.storage
-                                .from('cadastros-temp-files')
-                                .remove([dep.arquivo!.path]);
-                            } catch (err) {
-                              console.error('Erro ao remover arquivo:', err);
-                            }
-                            setDependentesState(prev => prev.map((d, idx) =>
-                              idx === index ? { ...d, arquivo: null } : d
-                            ));
-                            persistContinuarDraftSnapshot(
-                              dependentesRef.current.map((d, idx) =>
-                                idx === index ? { ...d, arquivo: null } : d
-                              )
-                            );
-                            if (profile?.id) {
-                              await clearPendingFile(profile.id, 'continuar-inclusao-dependente-modal', getPendingFileSlotKey(index));
-                            }
-                          }}
+                          onClick={() => { void removerArquivo(dep.id); }}
                           className="p-1 text-red-600 hover:bg-red-100 rounded transition-colors"
+                          disabled={attachmentBusy || compressingFile || loading || salvando || erpCompleted}
                           title="Remover arquivo"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
                     </div>
-                  ) : (
+                  )}
                     <div>
                       <input
                         type="file"
+                        ref={(element) => { fileInputs.current[dep.id] = element; }}
                         accept="image/jpeg,image/jpg,image/png,application/pdf"
                         onPointerDown={handleBeforeFilePicker}
                         onTouchStart={handleBeforeFilePicker}
                         onClick={handleBeforeFilePicker}
                         onChange={(e) => handleFileUpload(index, e)}
-                        disabled={dep.uploadingFile}
+                        disabled={attachmentBusy || compressingFile || loading || salvando || erpCompleted}
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      />
+                      <AttachmentUploadStatus
+                        state={uploads.states[dep.id]}
+                        disabled={attachmentBusy || compressingFile || loading || salvando || erpCompleted}
+                        onRetry={() => { if (!removalLockRef.current && !uploadsRef.current.isBusy && !compressingFile && !(loading || salvando || erpCompleted)) void uploads.retry(dep.id); }}
+                        onChooseFile={() => fileInputs.current[dep.id]?.click()}
                       />
                       <p className="text-xs text-slate-500 mt-1">
                         Formatos aceitos: PDF, JPG, PNG. Tamanho máximo: 5MB.
@@ -2023,7 +2075,6 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                         </div>
                       )}
                     </div>
-                  )}
                 </div>
               ))}
             </div>
@@ -2034,7 +2085,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
           <Button
             onClick={handleSalvarRascunho}
             variant="secondary"
-            disabled={erpCompleted || loading || salvando}
+            disabled={Boolean(pendingCompression) || uploads.hasPending || attachmentBusy || compressingFile || erpCompleted || loading || salvando}
             className="flex items-center gap-2"
           >
             {salvando ? (
@@ -2050,13 +2101,13 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             )}
           </Button>
           <div className="flex gap-3">
-            <Button onClick={handleRequestClose} variant="secondary" disabled={loading || salvando}>
+            <Button onClick={handleRequestClose} variant="secondary" disabled={attachmentBusy || compressingFile || loading || salvando}>
               Cancelar
             </Button>
             {currentStep === 1 ? (
               <Button
                 onClick={handleNextStep}
-                disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                disabled={attachmentBusy || compressingFile || erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
               >
                 Seguinte
               </Button>
@@ -2065,13 +2116,13 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                 <Button
                   onClick={() => setCurrentStep(1)}
                   variant="secondary"
-                  disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                  disabled={attachmentBusy || compressingFile || erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
                 >
                   Voltar
                 </Button>
                 <Button
                   onClick={handleSubmit}
-                  disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                  disabled={Boolean(pendingCompression) || uploads.hasPending || attachmentBusy || compressingFile || erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
                 >
                   {loading ? (
                     <>

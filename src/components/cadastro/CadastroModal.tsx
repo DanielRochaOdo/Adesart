@@ -17,7 +17,11 @@ import { SelectStatusModal } from './SelectStatusModal';
 import { ParceiroInvalidoModal } from './ParceiroInvalidoModal';
 import { EmpresaSearchCard } from './EmpresaSearchCard';
 import { supabase } from '../../lib/supabase';
-import { ERP_MAX_FILE_SIZE, uploadToStorage, UploadedFile, validateFile } from '../../utils/uploadFile';
+import { ERP_MAX_FILE_SIZE, UploadedFile, validateFile } from '../../utils/uploadFile';
+import { useAttachmentUploads } from '../../hooks/useAttachmentUploads';
+import { AttachmentUploadStatus } from './AttachmentUploadStatus';
+import { clearPendingFile, loadPendingFile, savePendingFile } from '../../utils/pendingFileStore';
+import { retainSelectedFile } from '../../utils/retainSelectedFile';
 import { compressFileForErp } from '../../utils/compressErpFile';
 import { clearDraft, loadDraft, saveBeforeFilePicker, saveDraft } from '../../utils/draftStorage';
 import { refreshLinkPendingReadiness } from '../../lib/linkPending';
@@ -55,6 +59,9 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   const { confirmHolderEmail, emailConfirmationDialog } = useHolderEmailConfirmation();
   const draftHydratedRef = useRef(false);
   const cadastroStateInitializedRef = useRef(false);
+  const arquivoInputRef = useRef<HTMLInputElement>(null);
+  const recoveryAttemptedRef = useRef<string | null>(null);
+  const uploads = useAttachmentUploads();
   const { updateCadastro, enviarParaERP, deleteCadastro, canDelete, consultarEnderecoCEP, searchEmpresa } = useCadastros();
   const { profile } = useAuth();
   const { planos: planosMap, config } = useConfigCadastro();
@@ -79,9 +86,13 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   const [showParceiroInvalidoModal, setShowParceiroInvalidoModal] = useState(false);
   const [selectedEmpresa, setSelectedEmpresa] = useState<Empresa | null>(null);
   const [arquivo, setArquivo] = useState<UploadedFile | null>(null);
-  const [uploadingFile, setUploadingFile] = useState(false);
+  const [preparingFile, setPreparingFile] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [attachmentNotice, setAttachmentNotice] = useState('');
   const [pendingCompressionFile, setPendingCompressionFile] = useState<File | null>(null);
   const [compressingFile, setCompressingFile] = useState(false);
+  const uploadingFile = uploads.isBusy || preparingFile || compressingFile;
+  const attachmentPending = uploads.hasPending || Boolean(pendingCompressionFile) || Boolean(attachmentError);
   const [novoContato, setNovoContato] = useState({ tipo: 'celular', valor: '' });
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
   const [draftInitialized, setDraftInitialized] = useState(false);
@@ -674,123 +685,147 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
     onClose();
   };
 
-  const uploadArquivoSelecionado = async (file: File) => {
-    setUploadingFile(true);
-    setError('');
+  const uploadArquivoSelecionado = async (file: File, autoStart = true) => {
+    if (!profile?.id) {
+      setAttachmentError('Sua sessão não está disponível. Entre novamente para anexar o arquivo.');
+      return false;
+    }
 
-    try {
-      const isLinkPending = Boolean(cadastroAtual.link_pendencia_id);
+    const userId = profile.id;
+    const cadastroId = cadastroAtual.id;
+    const pendingId = cadastroAtual.link_pendencia_id;
+    setAttachmentError('');
+    setAttachmentNotice('');
+    setPendingCompressionFile(null);
 
-      // No fluxo Link Pendencias nenhum anexo anterior e destruido: todas as
-      // versoes precisam permanecer disponiveis para envio e auditoria no ERP.
-      if (arquivo?.path && !isLinkPending) {
-        try {
-          await supabase.storage
-            .from('cadastros-temp-files')
-            .remove([arquivo.path]);
-        } catch (err) {
-          console.error('Erro ao remover arquivo anterior:', err);
+    return uploads.start(cadastroId, file, {
+      userId,
+      bucket: 'cadastros-temp-files',
+      prefix: `cadastros/${cadastroId}`,
+      autoStart,
+      onPrepared: (preparedFile) => savePendingFile(userId, 'cadastro-modal', cadastroId, preparedFile),
+      onUploaded: async (uploadedFile, preparedFile) => {
+        if (pendingId) {
+          // The immutable path also identifies the version when only persistence
+          // is retried, including a response lost after a successful insert.
+          const { error: versionError } = await supabase
+            .from('link_pendencia_files')
+            .upsert({
+              link_pendencia_id: pendingId,
+              cadastro_id: cadastroId,
+              bucket: 'cadastros-temp-files',
+              arquivo_path: uploadedFile.path,
+              arquivo_nome: uploadedFile.nome,
+              mime_type: uploadedFile.mime || preparedFile.type,
+              file_size_bytes: uploadedFile.size,
+              uploaded_by: userId,
+            }, {
+              onConflict: 'link_pendencia_id,bucket,arquivo_path',
+              ignoreDuplicates: true,
+            });
+          if (versionError) throw versionError;
         }
-      }
 
-      if (!profile?.id) {
-        throw new Error('UsuÃ¡rio nÃ£o autenticado');
-      }
+        const updated = await updateCadastro(cadastroId, {
+          arquivo_path: uploadedFile.path,
+          arquivo_nome: uploadedFile.nome,
+          arquivo_mime_type: uploadedFile.mime || preparedFile.type,
+          arquivo_tamanho: uploadedFile.size,
+        });
+        // Preserve the existing attachment until the new reference is committed.
+        // Previous objects may still be referenced by document/email deliveries.
+        setCadastroFresh(updated as Cadastro);
+        setArquivo(uploadedFile);
 
-      const uploadedFile = await uploadToStorage(
-        file,
-        profile.id,
-        'cadastros-temp-files',
-        `cadastros/${cadastroAtual.id}`
-      );
+        if (pendingId) {
+          await refreshLinkPendingReadiness(pendingId, cadastroId);
+        }
 
-      if (cadastroAtual.link_pendencia_id) {
-        const { error: versionError } = await supabase
-          .from('link_pendencia_files')
-          .insert({
-            link_pendencia_id: cadastroAtual.link_pendencia_id,
-            cadastro_id: cadastroAtual.id,
-            bucket: 'cadastros-temp-files',
-            arquivo_path: uploadedFile.path,
-            arquivo_nome: uploadedFile.nome,
-            mime_type: uploadedFile.mime || file.type || 'application/octet-stream',
-            file_size_bytes: uploadedFile.size || file.size || null,
-            uploaded_by: profile.id,
-          });
-        if (versionError) throw versionError;
-      }
+        try {
+          await clearPendingFile(userId, 'cadastro-modal', cadastroId);
+        } catch (cacheError) {
+          console.error('[CadastroModal] Não foi possível limpar o arquivo temporário local:', cacheError);
+          setAttachmentNotice('O arquivo foi enviado, mas a cópia temporária neste navegador não pôde ser removida.');
+        }
+      },
+    });
+  };
 
-      setArquivo(uploadedFile);
-      setPendingCompressionFile(null);
+  useEffect(() => {
+    if (!profile?.id || !initialLoadComplete || !draftInitialized) return;
+    const recoveryKey = `${profile.id}:${cadastroAtual.id}`;
+    if (recoveryAttemptedRef.current === recoveryKey) return;
+    let active = true;
+    setPreparingFile(true);
 
-      await updateCadastro(cadastroAtual.id, {
-        arquivo_path: uploadedFile.path,
-        arquivo_nome: uploadedFile.nome,
-        arquivo_mime_type: uploadedFile.mime || file.type || 'application/octet-stream',
-        arquivo_tamanho: uploadedFile.size || file.size || null,
+    void loadPendingFile(profile.id, 'cadastro-modal', cadastroAtual.id)
+      .then(async (pendingFile) => {
+        if (!active) return;
+        recoveryAttemptedRef.current = recoveryKey;
+        if (!pendingFile) return;
+        // Restoring a local document never sends it without the user's retry.
+        setCurrentStep(2);
+        await uploadArquivoSelecionado(pendingFile, false);
+      })
+      .catch((cacheError) => {
+        if (!active) return;
+        console.error('[CadastroModal] Não foi possível recuperar o arquivo temporário local:', cacheError);
+        setAttachmentNotice('Não foi possível verificar arquivos pendentes neste navegador. Se o documento não estiver listado, selecione-o novamente.');
+      })
+      .finally(() => {
+        if (active) setPreparingFile(false);
       });
 
-      if (cadastroAtual.link_pendencia_id) {
-        try {
-          await refreshLinkPendingReadiness(cadastroAtual.link_pendencia_id, cadastroAtual.id);
-        } catch (readinessError) {
-          console.warn('[CadastroModal] Anexo salvo, mas a prontidão da pendência não pôde ser recalculada:', readinessError);
-        }
-      }
-
-      setSuccess(
-        cadastroAtual.link_pendencia_id
-          ? 'Arquivo anexado e preservado no histórico da solicitação!'
-          : 'Arquivo carregado com sucesso!'
-      );
-      setTimeout(() => setSuccess(''), 3000);
-    } finally {
-      setUploadingFile(false);
-    }
-  };
+    return () => { active = false; };
+  }, [profile?.id, cadastroAtual.id, initialLoadComplete, draftInitialized]);
 
   const handleArquivoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file || uploadingFile) return;
 
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const validation = validateFile(file);
-    if (!validation.valid) {
-      if (file.size > ERP_MAX_FILE_SIZE) {
-        setPendingCompressionFile(file);
-        setError('O arquivo excede o limite de 5 MB aceito pelo ERP.');
-      } else {
-        setPendingCompressionFile(null);
-        setError(validation.error || 'Arquivo invÃ¡lido');
-      }
-      return;
-    }
-
+    setPreparingFile(true);
+    setAttachmentError('');
+    setAttachmentNotice('');
+    setPendingCompressionFile(null);
+    uploads.clear(cadastroAtual.id);
     try {
+      const validation = validateFile(file);
+      if (!validation.valid) {
+        const supportedType = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'].includes(file.type);
+        if (supportedType && file.size > ERP_MAX_FILE_SIZE) {
+          // Materialize while the picker still owns its Android content URI.
+          setPendingCompressionFile(await retainSelectedFile(file));
+          setAttachmentError('O arquivo excede o limite de 5 MB aceito pelo ERP. Você pode comprimi-lo abaixo.');
+        } else {
+          setAttachmentError(validation.error || 'Arquivo inválido. Selecione PDF, JPG ou PNG.');
+        }
+        return;
+      }
       await uploadArquivoSelecionado(file);
-    } catch (err) {
-      console.error('Erro ao fazer upload do arquivo:', err);
-      setError(err instanceof Error ? err.message : 'Erro ao fazer upload do arquivo');
+    } catch (readError) {
+      console.error('[CadastroModal] Não foi possível ler o arquivo selecionado:', readError);
+      setAttachmentError('Não foi possível acessar o arquivo selecionado. Selecione-o novamente para continuar.');
+    } finally {
+      // Clearing earlier can revoke a mobile file provider's source before read.
+      input.value = '';
+      setPreparingFile(false);
     }
   };
 
   const handleCompressArquivo = async () => {
-    if (!pendingCompressionFile || compressingFile || uploadingFile) return;
-
+    if (!pendingCompressionFile || uploadingFile) return;
+    const originalFile = pendingCompressionFile;
     setCompressingFile(true);
-    setError('');
+    setAttachmentError('');
     try {
-      const compressed = await compressFileForErp(pendingCompressionFile);
+      const compressed = await compressFileForErp(originalFile);
       await uploadArquivoSelecionado(compressed);
-      setSuccess(
-        `Arquivo comprimido de ${(pendingCompressionFile.size / 1024 / 1024).toFixed(2)} MB para ${(compressed.size / 1024 / 1024).toFixed(2)} MB e anexado com sucesso!`,
-      );
-    } catch (err) {
-      console.error('Erro ao comprimir arquivo:', err);
-      setError(err instanceof Error ? err.message : 'NÃ£o foi possÃ­vel comprimir o arquivo.');
+    } catch (compressionError) {
+      console.error('[CadastroModal] Erro ao comprimir arquivo:', compressionError);
+      setAttachmentError(compressionError instanceof Error ? compressionError.message : 'Não foi possível comprimir o arquivo.');
     } finally {
       setCompressingFile(false);
     }
@@ -799,6 +834,11 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   const validateCadastro = (requireArquivo: boolean) => {
     setError('');
     setSuccess('');
+
+    if (uploadingFile || (requireArquivo && attachmentPending)) {
+      setError('Conclua o envio do documento antes de cadastrar. Use o botão Tentar novamente junto ao anexo.');
+      return false;
+    }
 
     if (!formData.nome) {
       setError('Campo obrigatÃ³rio: Nome Completo');
@@ -1629,6 +1669,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
                       Arquivo {(isLinkPending || config?.exigir_arquivo) && <span className="text-red-500">*</span>}
                     </label>
                     <input
+                      ref={arquivoInputRef}
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png"
                       onPointerDown={() => {
@@ -1642,39 +1683,82 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
                         }
                       }}
                       onChange={handleArquivoChange}
-                      disabled={uploadingFile}
+                      disabled={loading || uploadingFile}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                     <p className="text-xs text-slate-500 mt-1">
                       Formatos aceitos: PDF, JPG, PNG. Tamanho máximo: 5MB.
                     </p>
-                    {uploadingFile && (
-                      <div className="flex items-center gap-2 mt-2">
-                        <Loader2 className="w-4 h-4 text-emerald-600 animate-spin" />
-                        <p className="text-xs text-emerald-600 font-medium">
-                          Fazendo upload do arquivo...
-                        </p>
+                    <AttachmentUploadStatus
+                      state={uploads.states[cadastroAtual.id]}
+                      disabled={loading || preparingFile || compressingFile}
+                      onRetry={() => {
+                        if (!loading && !uploadingFile) void uploads.retry(cadastroAtual.id);
+                      }}
+                      onChooseFile={() => arquivoInputRef.current?.click()}
+                    />
+                    {preparingFile && !uploads.isBusy && (
+                      <p role="status" className="mt-3 flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Preparando arquivo...
+                      </p>
+                    )}
+                    {attachmentError && (
+                      <div role="alert" className="mt-3 space-y-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+                        <p>{attachmentError}</p>
+                        {pendingCompressionFile ? (
+                          <Button type="button" variant="secondary" onClick={handleCompressArquivo} disabled={uploadingFile} className="min-h-12 w-full">
+                            {compressingFile ? 'Comprimindo...' : 'Comprimir arquivo'}
+                          </Button>
+                        ) : (
+                          <Button type="button" variant="secondary" onClick={() => arquivoInputRef.current?.click()} disabled={loading || uploadingFile} className="min-h-12 w-full">
+                            Selecionar outro arquivo
+                          </Button>
+                        )}
                       </div>
+                    )}
+                    {attachmentNotice && (
+                      <p role="status" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                        {attachmentNotice}
+                      </p>
                     )}
                     {arquivo && !uploadingFile && (
                       <div className="mt-2">
                         <div className="flex items-center justify-between p-2 bg-emerald-50 border border-emerald-200 rounded-lg">
-                          <p className="text-xs text-emerald-700 font-medium">
+                          <p className="min-w-0 break-all text-xs text-emerald-700 font-medium">
                             {arquivo.nome}
                           </p>
                           {!cadastroAtual.link_pendencia_id && (
                             <button
                               onClick={async () => {
+                                if (loading || uploadingFile || attachmentPending) return;
+                                setPreparingFile(true);
                                 try {
-                                  await supabase.storage
-                                    .from('cadastros-temp-files')
-                                    .remove([arquivo.path]);
+                                  const path = arquivo.path;
+                                  const updated = await updateCadastro(cadastroAtual.id, {
+                                    arquivo_path: null,
+                                    arquivo_nome: null,
+                                    arquivo_mime_type: null,
+                                    arquivo_tamanho: null,
+                                  });
+                                  setCadastroFresh(updated as Cadastro);
+                                  setArquivo(null);
+                                  uploads.clear(cadastroAtual.id);
+                                  const { error: removalError } = await supabase.storage
+                                    .from('cadastros-temp-files').remove([path]);
+                                  if (removalError) {
+                                    console.error('[CadastroModal] Anexo desvinculado, mas objeto não removido:', removalError);
+                                    setAttachmentNotice('O documento foi desvinculado do cadastro, mas não foi possível remover a cópia no armazenamento.');
+                                  }
                                 } catch (err) {
                                   console.error('Erro ao remover arquivo:', err);
+                                  setAttachmentNotice('Não foi possível remover o documento. Confira a conexão antes de tentar novamente.');
+                                } finally {
+                                  setPreparingFile(false);
                                 }
-                                setArquivo(null);
                               }}
-                              className="p-1 text-red-600 hover:bg-red-100 rounded transition-colors"
+                              disabled={loading || uploadingFile || attachmentPending}
+                              className="min-h-12 min-w-12 flex items-center justify-center text-red-600 hover:bg-red-100 rounded transition-colors disabled:opacity-50"
                               title="Remover arquivo"
                             >
                               <Trash className="w-4 h-4" />
@@ -1694,24 +1778,6 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
               <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
                 {error}
               </div>
-              {pendingCompressionFile && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleCompressArquivo}
-                  disabled={compressingFile || uploadingFile}
-                  className="w-full sm:w-auto"
-                >
-                  {compressingFile ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Comprimindo...
-                    </>
-                  ) : (
-                    'Comprimir'
-                  )}
-                </Button>
-              )}
             </div>
           )}
 
@@ -1726,7 +1792,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
               <Button
                 variant="secondary"
                 onClick={handleDelete}
-                disabled={loading}
+                disabled={loading || uploadingFile}
                 className="w-full sm:w-auto"
               >
                 <Trash2 className="w-4 h-4 mr-2" />
@@ -1776,7 +1842,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
                   Voltar
                 </Button>
 
-                <Button onClick={handleEnviar} disabled={loading || loadingPlanos || uploadingFile} className="w-full sm:w-auto">
+                <Button onClick={handleEnviar} disabled={loading || loadingPlanos || uploadingFile || attachmentPending} className="w-full sm:w-auto">
                   {loading ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   ) : (
