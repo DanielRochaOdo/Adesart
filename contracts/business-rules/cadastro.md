@@ -109,8 +109,10 @@ Regras duplicadas nos clientes devem ser evitadas.
 
 ## E-mail de conclusao interna (Web, Android e iOS)
 
-- Nova adesao e inclusao de dependentes exigem e-mail valido do titular antes do envio ao ERP.
-- Nova adesao e inclusao exibem modal antes da conclusao. Nova adesao preenche com o contato de e-mail marcado como principal (nunca o primeiro da lista); inclusao usa o e-mail do titular informado no formulario. Sem principal, a modal exige informar o endereco. Voltar/cancelar nao envia ao ERP.
+- Sem endereco, a decisao fica registrada como `skipped`, sem copiar anexos para e-mail ou acionar SMTP. Uma fila `awaiting_erp` anterior da mesma operacao e dispensada; entregas ja liberadas nao podem ser canceladas dessa forma. Worker e retry administrativo nao processam `skipped`. Regras de documento para ERP permanecem inalteradas.
+
+- Nova adesao e inclusao de dependentes permitem concluir sem e-mail. Quando informado, o endereco deve ser valido e confirmado.
+- Nova adesao e inclusao exibem modal antes da conclusao quando houver e-mail informado. Nova adesao preenche com o contato de e-mail marcado como principal (nunca o primeiro da lista); inclusao usa o e-mail do titular informado no formulario. Sem endereco informado, conclui sem modal e sem envio de e-mail. A modal permite apagar o endereco e concluir sem envio. Voltar/cancelar nao envia ao ERP.
 - A selecao de principal e independente por tipo de contato: marcar telefone nao desmarca e-mail. Ao abrir a adesao, o formulario hidrata os contatos carregados antes de restaurar o rascunho. Respostas assincronas de CEP atualizam somente o endereco e preservam a selecao de contatos feita enquanto a consulta estava pendente. A confirmacao usa a selecao atual da tela.
 - A modal permite corrigir o endereco e exige clicar em **Confirmar e concluir**. Ambos os fluxos enviam `titularEmail` e `titularEmailConfirmed: true` fora de `dados`; esses campos pertencem ao contrato Adesart e nao sao encaminhados ao ERP.
 - O backend usa exclusivamente o endereco confirmado no snapshot da fila e registra `emailSource=explicit_confirmation`. O worker envia para esse mesmo snapshot.
@@ -119,7 +121,7 @@ Regras duplicadas nos clientes devem ser evitadas.
 - O e-mail interno descreve os documentos anexados e mostra apenas os tres primeiros tutoriais; remove o item 04 de atualizacao do cartao de credito tanto no HTML quanto no texto simples.
 - Nova adesao usa o arquivo persistido no cadastro. Inclusao envia `emailDocuments: [{path,name}]` fora de `dados`, para os anexos dos dependentes dessa operacao. O backend le os arquivos com as permissoes do operador e guarda copias com hash em `contracts/internal-documents/` antes de chamar o ERP. Nao encaminha essa lista ao ERP.
 - Anexo obrigatorio para preparar esse envio: arquivos ausentes/inacessiveis bloqueiam antes do ERP com erro explicito. Limites: PDF/JPG/PNG, 5 MB por arquivo e 15 MB por e-mail. Caminhos repetidos nao duplicam anexos.
-- Clientes antigos sem confirmacao explicita recebem `HOLDER_EMAIL_CONFIRMATION_REQUIRED` antes do envio ao ERP, com orientacao para atualizar o app/pagina. Nao ha escolha automatica de contatos locais ou do ERP. O Link publico preserva seu fluxo existente.
+- Clientes que informam e-mail sem confirmacao explicita recebem `HOLDER_EMAIL_CONFIRMATION_REQUIRED` antes do envio ao ERP, com orientacao para atualizar o app/pagina. Nao ha escolha automatica de contatos locais ou do ERP. O Link publico preserva seu fluxo existente.
 - `contract_delivery_jobs` recebe snapshot imutavel, chave da operacao e estado `awaiting_erp`
   antes da escrita ERP. Esse estado nao e consumido pelo worker.
 - A gravacao canonica da adesao (cadastros) ou da confirmacao da inclusao (api_logs) libera

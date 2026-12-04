@@ -1249,8 +1249,8 @@ fun InclusaoDependenteDialog(
                     OutlinedTextField(
                         value = titularEmail,
                         onValueChange = { titularEmail = it },
-                        label = { Text("E-mail do titular *") },
-                        supportingText = { Text("Destino do Aceite e das coberturas aplicaveis.") },
+                        label = { Text("E-mail do titular (opcional)") },
+                        supportingText = { Text("Se informado, recebera as boas-vindas e os documentos anexados. Sem endereco, nao havera envio.") },
                         enabled = !enviando && !salvando,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),

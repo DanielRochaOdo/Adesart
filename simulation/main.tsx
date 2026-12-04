@@ -28,7 +28,7 @@ function Simulation() {
   async function complete(event: React.FormEvent) {
     event.preventDefault();
     if (confirmed || busy) return;
-    if (!validHolderEmail(email)) { setStatus('Informe um e-mail válido do titular antes de concluir.'); return; }
+    if (email.trim() && !validHolderEmail(email)) { setStatus('Informe um e-mail válido do titular antes de concluir.'); return; }
     if (!name.trim() || (kind === 'inclusao_dependente' && !dependent.trim()) || !Number.isInteger(Number(plan)) || Number(plan) <= 0) {
       setStatus('Preencha os nomes e um código de plano válido.'); return;
     }
@@ -44,6 +44,7 @@ function Simulation() {
         participants: [{ nome: kind === 'adesao' ? name.trim() : dependent.trim(), plano: Number(plan) }],
       };
       setConfirmed(true);
+      if (!recipient) { setStatus('Conclusao simulada sem envio de e-mail: endereco nao informado.'); return; }
       const pdf = URL.createObjectURL(file);
       const message = welcomeEmail({ ...payload, hasCoverageAttachments: false, internalCompletion: true });
       const html = message.html.replace(`cid:${WELCOME_EMAIL_LOGO_CONTENT_ID}`, `data:image/png;base64,${WELCOME_EMAIL_LOGO_BASE64}`);

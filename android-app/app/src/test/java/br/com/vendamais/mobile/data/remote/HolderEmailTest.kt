@@ -6,6 +6,13 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 
 class HolderEmailTest {
+    @Test fun `email vazio permite concluir sem envio`() {
+        val payload = HolderEmail.confirmedPayload(Json.parseToJsonElement("{}").jsonObject, "  ")
+        assertThat(payload["titularEmail"].toString()).isEqualTo("\"\"")
+        val response = Json.parseToJsonElement("""{"welcomeDelivery":{"queued":false,"status":"skipped"}}""").jsonObject
+        assertThat(HolderEmail.deliveryMessage(response)).contains("sem envio de e-mail")
+        assertThat(HolderEmail.deliveryMessage(response)).doesNotContain("Nao reenvie")
+    }
     @Test fun `principal preenche confirmacao mas envio usa somente endereco confirmado`() {
         val contacts = Json.parseToJsonElement("""[{"tipo":"email","valor":"primeiro@example.com","principal":false},{"tipo":"email","valor":"principal@example.com","principal":true}]""")
         assertThat(HolderEmail.principal(contacts)).isEqualTo("principal@example.com")

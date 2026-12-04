@@ -1130,7 +1130,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         status: 'incompleto',
         status_adesao_id: statusId,
         tipo_cadastro: 'inclusao_dependente',
-        contatos: [{ tipo: 'email', valor: titularEmail.trim(), principal: true }],
+        contatos: titularEmail.trim() ? [{ tipo: 'email', valor: titularEmail.trim(), principal: true }] : [],
         responsavel_financeiro_codigo: responsavelSelecionado.codigo,
         responsavel_financeiro_nome: responsavelSelecionado.nome,
         responsavel_financeiro_cpf: responsavelSelecionado.cpf,
@@ -1468,7 +1468,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         const historicoInclusao = {
           status: 'enviado',
           tipo_cadastro: 'inclusao_dependente',
-          contatos: [{ tipo: 'email', valor: confirmedEmail, principal: true }],
+          contatos: confirmedEmail ? [{ tipo: 'email', valor: confirmedEmail, principal: true }] : [],
           created_by: profile!.id,
           team_id: profile?.team_id || null,
           responsavel_financeiro_codigo: responsavelSelecionado.codigo,
@@ -1517,7 +1517,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       }
 
       setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
-      if (result.welcomeDelivery?.queued === false) return;
+      if (result.welcomeDelivery?.queued === false && result.welcomeDelivery?.status !== 'skipped') return;
       setTimeout(() => {
         clearInclusaoDraft();
         onSuccess();
@@ -2085,9 +2085,9 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
 
           {responsavelSelecionado && (
             <div className="mb-4">
-              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular *</label>
+              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular (opcional)</label>
               <Input id="titular-email" type="email" value={titularEmail} onChange={event => setTitularEmail(event.target.value)} disabled={erpCompleted || enviando} placeholder="titular@exemplo.com" />
-              <p className="text-xs text-slate-600 mt-1">O Aceite e os documentos de cobertura aplicaveis serao enviados para este e-mail.</p>
+              <p className="text-xs text-slate-600 mt-1">Se informado, recebera as boas-vindas e os documentos anexados. Sem endereco, nao havera envio.</p>
             </div>
           )}
           {error && (

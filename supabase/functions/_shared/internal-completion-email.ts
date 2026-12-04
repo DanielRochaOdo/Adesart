@@ -10,6 +10,7 @@ export function requireHolderEmail(value: unknown): string {
 }
 
 export function resolveInternalHolderEmail(body: any): { email: string; source: string } {
+  if (String(body?.titularEmail ?? '').trim() === '') return { email: '', source: 'not_provided' };
   if (body?.titularEmailConfirmed !== true) {
     throw new Error('Confirme o e-mail do titular na janela de confirmacao antes de concluir. Se essa janela nao aparecer, atualize o aplicativo ou a pagina.');
   }
@@ -33,6 +34,11 @@ export async function prepareInternalEmail(supabase: any, input: {
   participants: any[]; holderCpf: string; emailSource?: string;
   documents: UploadedEmailDocument[]; sourceClient: any;
 }) {
+  if (!input.email.trim()) {
+    const { data, error } = await supabase.rpc('skip_internal_completion_email', { p_key: input.key, p_owner: input.owner });
+    if (error) throw new Error(`INTERNAL_EMAIL_SKIP_FAILED:${error.message}`);
+    return String(data);
+  }
   if (!input.key || !input.holderName.trim() || !input.companyCode || !input.participants.length || input.participants.some(p => !String(p.nome || "").trim() || !Number.isInteger(Number(p.plano)) || Number(p.plano) <= 0)) {
     throw new Error("INTERNAL_EMAIL_SNAPSHOT_INCOMPLETE");
   }
@@ -56,6 +62,7 @@ export async function prepareInternalEmail(supabase: any, input: {
 export async function internalEmailResult(supabase: any, jobId: string) {
   const { data, error } = await supabase.from("contract_delivery_jobs").select("id,status,last_error")
     .eq("id", jobId).single();
+  if (!error && data?.status === 'skipped') return { queued: false, jobId, status: 'skipped', reason: 'email_not_provided' };
   if (error || !data || ["awaiting_erp", "failed"].includes(data.status)) {
     const detail = error?.message || data?.last_error || "Confirmacao da fila pendente; verificar registro de conclusao do ERP.";
     console.error("[internal-completion-email]", { jobId, detail });

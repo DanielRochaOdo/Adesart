@@ -128,12 +128,14 @@ for alterada.
 ## Aceite e e-mail na conclusao interna
 
 Web e Android exigem e-mail do titular em nova adesao e inclusao; iOS utiliza o Web canonico.
-Ambos os fluxos exibem modal com o e-mail principal, permitindo corrigir e confirmar antes de concluir.
+Quando houver e-mail, ambos os fluxos exibem modal com o e-mail principal, permitindo corrigir e confirmar antes de concluir.
 Nova adesao nunca seleciona o primeiro contato no lugar do principal. Inclusao usa o endereco do titular informado no formulario.
 Marcar um telefone como principal preserva o e-mail principal nos dois clientes. No Web (tambem usado pelo iOS), carregar os contatos do cadastro e receber uma consulta de CEP nao pode apagar a selecao atual do e-mail.
-Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. Clientes antigos sem confirmacao sao bloqueados com orientacao de atualizacao. O backend prepara
+Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. Clientes com e-mail preenchido sem confirmacao sao bloqueados com orientacao de atualizacao. O backend prepara
 uma unica entrega por operacao e libera o envio somente ao persistir confirmacao ERP.
 Aceite digital removido dos dois fluxos internos: enviam os documentos anexados pelo vendedor. Inclusao envia `emailDocuments` com os arquivos da operacao; nova adesao usa o arquivo persistido. Backend copia e verifica os arquivos antes do ERP para sobreviver a limpeza temporaria. E-mail interno omite o tutorial 04 de cartao de credito; Link publico inalterado.
 `welcomeDelivery` distingue fila/erro de entrega
 sem transformar uma adesao concluida em falha de cadastro. Shared/iOS nao possuem SMTP,
 geracao de PDF nem regras locais de cobertura. Contrato detalhado em `contracts/business-rules/cadastro.md`.
+
+E-mail vazio e permitido em nova adesao e inclusao: Web, Android e iOS concluem sem envio. A resposta canonica `welcomeDelivery.status=skipped` representa dispensa, nao falha. O endereco preenchido continua exigindo validade e confirmacao.

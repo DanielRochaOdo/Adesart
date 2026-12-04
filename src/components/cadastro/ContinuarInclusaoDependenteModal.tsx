@@ -1266,7 +1266,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       if (!isLinkPending && confirmedEmail === null) return;
       if (!isLinkPending) {
         setTitularEmail(confirmedEmail!);
-        const contatos = [...(Array.isArray(cadastro.contatos) ? cadastro.contatos : []).filter((c: any) => c.tipo !== 'email'), { tipo: 'email', valor: confirmedEmail, principal: true }];
+        const contatos = [...(Array.isArray(cadastro.contatos) ? cadastro.contatos : []).filter((c: any) => c.tipo !== 'email'), ...(confirmedEmail ? [{ tipo: 'email', valor: confirmedEmail, principal: true }] : [])];
         const { error: emailError } = await supabase.from('cadastros').update({ contatos }).eq('id', cadastro.id).select('id').single();
         if (emailError) throw emailError;
       }
@@ -1457,7 +1457,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       }
 
       setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
-      if (result.welcomeDelivery?.queued === false) return;
+      if (result.welcomeDelivery?.queued === false && result.welcomeDelivery?.status !== 'skipped') return;
       setTimeout(() => {
         clearContinuarDraft();
         onSuccess();
@@ -1609,9 +1609,9 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         <div className="p-6 space-y-6">
           {!isLinkPending && (
             <div className="mb-4">
-              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular *</label>
+              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular (opcional)</label>
               <Input id="titular-email" type="email" value={titularEmail} onChange={event => setTitularEmail(event.target.value)} disabled={erpCompleted || loading} placeholder="titular@exemplo.com" />
-              <p className="text-xs text-slate-600 mt-1">O Aceite e os documentos de cobertura aplicaveis serao enviados para este e-mail.</p>
+              <p className="text-xs text-slate-600 mt-1">Se informado, recebera as boas-vindas e os documentos anexados. Sem endereco, nao havera envio.</p>
             </div>
           )}
           {error && (

@@ -67,10 +67,23 @@ Deno.test('email exige confirmacao explicita e nunca e escolhido de contatos ou 
   const email = resolveInternalHolderEmail({ titularEmail: ' Titular@example.com ', titularEmailConfirmed: true });
   if (email.email !== 'titular@example.com' || email.source !== 'explicit_confirmation') throw new Error('origem');
   for (const body of [{titularEmail:'a@b.com'}, {titularEmail:'a@b.com',titularEmailConfirmed:false},
-    {titularEmail:'a@b.com',titularEmailConfirmed:'true'}, {titularEmail:'',titularEmailConfirmed:true},
-    {email:'a@b.com'}, {titularEmailConfirmed:true}, {}]) {
+    {titularEmail:'a@b.com',titularEmailConfirmed:'true'}, {titularEmail:'invalido',titularEmailConfirmed:true}]) {
     let rejected = false;
     try { resolveInternalHolderEmail(body); } catch { rejected = true; }
     if (!rejected) throw new Error('email ausente, invalido ou ambiguo aceito');
   }
+});
+
+Deno.test('email ausente dispensa envio sem consultar vendedor ou copiar documentos', async () => {
+  for (const body of [{}, {titularEmail:null}, {titularEmail:'  '}, {titularEmail:'',titularEmailConfirmed:true}]) {
+    if (resolveInternalHolderEmail(body).email !== '') throw new Error('Email inventado');
+  }
+  let skipped = false;
+  const db = { rpc: (name: string, args: any) => {
+    if (name !== 'skip_internal_completion_email' || args.p_key !== 'adesao:test') throw new Error('Contrato errado');
+    skipped = true; return {data:'skipped-id',error:null};
+  }};
+  const id = await prepareInternalEmail(db, { key:'adesao:test', owner:'owner', email:'', kind:'adesao',
+    holderName:'', companyCode:0, sellerCode:0, participants:[], holderCpf:'', documents:[], sourceClient:{} });
+  if (!skipped || id !== 'skipped-id') throw new Error('Dispensa nao persistida');
 });

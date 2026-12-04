@@ -4,6 +4,7 @@ export function principalHolderEmail(contacts: Array<{ tipo: string; valor: stri
 }
 export function welcomeDeliveryMessage(delivery?: { queued?: boolean; status?: string; jobId?: string; error?: string } | null) {
   if (!delivery) return '';
+  if (delivery.status === 'skipped') return 'Adesão concluída sem envio de e-mail: endereço não informado.';
   if (!delivery.queued) return `A operacao foi concluida no ERP, mas o e-mail precisa de verificacao. Referencia: ${delivery.jobId}. ${delivery.error || ''} Nao reenvie o cadastro.`;
   return delivery.status === 'sent' ? 'E-mail enviado ao titular.' : 'E-mail do titular enfileirado para envio.';
 }

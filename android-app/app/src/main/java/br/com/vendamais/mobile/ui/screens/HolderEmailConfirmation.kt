@@ -21,6 +21,8 @@ class HolderEmailConfirmationState {
     suspend fun confirm(email: String): String? = suspendCancellableCoroutine { continuation ->
         if (pending != null) {
             continuation.resume(null)
+        } else if (email.isBlank()) {
+            continuation.resume("")
         } else {
             pending = continuation
             initialEmail = email
@@ -50,16 +52,17 @@ fun rememberHolderEmailConfirmation(): HolderEmailConfirmationState {
                     Text("As boas-vindas e os documentos anexados na adesão serão enviados somente para este endereço. Confira o e-mail principal e corrija se necessário.")
                     OutlinedTextField(
                         value = email, onValueChange = { email = it },
-                        label = { Text("E-mail do titular") }, singleLine = true,
+                        label = { Text("E-mail do titular (opcional)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         isError = email.isNotBlank() && !HolderEmail.valid(email),
                     )
+                    Text("Se deixar vazio, a adesão será concluída sem envio de e-mail.")
                 }
             },
             dismissButton = { TextButton(onClick = { state.finish(null) }) { Text("Voltar") } },
             confirmButton = {
-                TextButton(enabled = HolderEmail.valid(email), onClick = { state.finish(email.trim().lowercase()) }) {
-                    Text("Confirmar e concluir")
+                TextButton(enabled = email.isBlank() || HolderEmail.valid(email), onClick = { state.finish(email.trim().lowercase()) }) {
+                    Text(if (email.isBlank()) "Concluir sem e-mail" else "Confirmar e concluir")
                 }
             },
         )
