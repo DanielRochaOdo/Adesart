@@ -1,7 +1,9 @@
 import { requireHolderEmail, resolveInternalHolderEmail, internalEmailSeller, prepareInternalEmail } from "./internal-completion-email.ts";
 import { welcomeEmail } from './welcome-email.ts';
 
-Deno.test('adesao envia documento anexado ao destinatario confirmado sem gerar aceite', async () => {
+for (const kind of ['adesao', 'inclusao_dependente'] as const) {
+for (const hasPrincipal of [true, false]) {
+Deno.test(`${kind}: destinatario da modal prevalece, principal=${hasPrincipal}`, async () => {
   let reserved: any;
   const bytes = new TextEncoder().encode('%PDF-1.4 documento enviado');
   const source = { storage: { from: () => ({ download: () => Promise.resolve({ data: new Blob([bytes]), error: null }) }) } };
@@ -15,8 +17,12 @@ Deno.test('adesao envia documento anexado ao destinatario confirmado sem gerar a
     },
   };
   const job = await prepareInternalEmail(db, {
-    key: 'adesao:test', owner: 'operator-test', kind: 'adesao',
-    ...resolveInternalHolderEmail({ titularEmail: 'Confirmado@example.com', titularEmailConfirmed: true }),
+    key: `${kind}:test`, owner: 'operator-test', kind,
+    ...resolveInternalHolderEmail({
+      titularEmail: 'Confirmado@example.com', titularEmailConfirmed: true,
+      contatos: [{ tipo: 'email', valor: 'cadastro@example.com', principal: hasPrincipal }],
+      dados: { responsavelFinanceiro: { email: 'erp@example.com' } },
+    }),
     emailSource: 'explicit_confirmation',
     holderName: 'Titular Teste', holderCpf: '00000000000', companyCode: 42, sellerCode: 0,
     participants: [{ nome: 'Titular Teste', plano: 140, tipo: 1 }],
@@ -30,6 +36,8 @@ Deno.test('adesao envia documento anexado ao destinatario confirmado sem gerar a
   if (email.hasContactButton || email.text.includes('Seu consultor:')) throw new Error('Contato indevido');
   if (!email.text.includes('Titular')) throw new Error('Personalizacao ausente');
 });
+}
+}
 
 Deno.test('vendedor informado exige perfil valido e falhas de consulta nao sao omitidas', async () => {
   for (const value of [-1, NaN, 1.5]) {

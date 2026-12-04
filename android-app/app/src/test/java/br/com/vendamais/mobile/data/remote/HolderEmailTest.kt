@@ -17,9 +17,11 @@ class HolderEmailTest {
         val contacts = Json.parseToJsonElement("""[{"tipo":"email","valor":"primeiro@example.com","principal":false},{"tipo":"email","valor":"principal@example.com","principal":true}]""")
         assertThat(HolderEmail.principal(contacts)).isEqualTo("principal@example.com")
         assertThat(HolderEmail.principal(Json.parseToJsonElement("""[{"tipo":"email","valor":"primeiro@example.com"}]"""))).isEmpty()
-        val payload = HolderEmail.confirmedPayload(Json.parseToJsonElement("""{"dados":{}}""").jsonObject, " Editado@example.com ")
+        val payload = HolderEmail.confirmedPayload(Json.parseToJsonElement("""{"titularEmail":"principal@example.com","dados":{"responsavelFinanceiro":{"email":"erp@example.com"}}}""").jsonObject, " Editado@example.com ")
         assertThat(payload["titularEmail"].toString()).isEqualTo("\"editado@example.com\"")
         assertThat(payload["titularEmailConfirmed"].toString()).isEqualTo("true")
+        val withoutPrincipal = HolderEmail.confirmedPayload(Json.parseToJsonElement("{}").jsonObject, "digitado@example.com")
+        assertThat(withoutPrincipal["titularEmail"].toString()).isEqualTo("\"digitado@example.com\"")
     }
     @Test(expected = IllegalArgumentException::class)
     fun `sem confirmacao bloqueia envio`() { HolderEmail.confirmedPayload(Json.parseToJsonElement("{}").jsonObject, null) }
