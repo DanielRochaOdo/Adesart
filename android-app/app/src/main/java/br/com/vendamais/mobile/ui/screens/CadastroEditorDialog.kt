@@ -832,8 +832,11 @@ fun CadastroEditorDialog(
 
     fun toggleContatoPrincipal(index: Int) {
         if (index !in contatos.indices) return
+        val selectedType = contatos[index].tipo
         contatos.indices.forEach { i ->
-            contatos[i] = contatos[i].copy(principal = i == index)
+            if (contatos[i].tipo == selectedType) {
+                contatos[i] = contatos[i].copy(principal = i == index)
+            }
         }
         persistDraftSnapshotSilently()
     }

@@ -253,6 +253,8 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
 
         if (data) {
           setCadastroFresh(data as Cadastro);
+          // Hydrate contacts before restoring the local draft and enabling editing.
+          setFormData(prev => ({ ...prev, contatos: Array.isArray(data.contatos) ? data.contatos : [] }));
         }
       } catch (err) {
         console.error('[CadastroModal] ExceÃ§Ã£o ao buscar cadastro fresh:', err);
@@ -1189,10 +1191,10 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
 
           const dados = enderecoERP.dados;
 
-          setFormData({
-            ...formData,
+          setFormData(prev => ({
+            ...prev,
             endereco: {
-              ...formData.endereco,
+              ...prev.endereco,
               cep: cepLimpo,
               ...(dados.IdTipoLogradouro && { idTipoLogradouro: dados.IdTipoLogradouro }),
               ...(dados.TipoLogradouro && { tipoLogradouro: dados.TipoLogradouro }),
@@ -1205,7 +1207,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
               ...(dados.Uf && { uf: dados.Uf }),
               ...(dados.UfSigla && { ufSigla: dados.UfSigla }),
             },
-          });
+          }));
 
           setSuccess('EndereÃ§o encontrado e preenchido automaticamente!');
           setTimeout(() => setSuccess(''), 3000);
