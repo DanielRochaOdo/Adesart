@@ -1,6 +1,8 @@
+import { welcomeDeliveryMessage } from "./holderEmail.ts";
 type AttachmentConfirmation = { queued?: boolean; already_processed?: boolean };
 
 export interface CadastroErpResponse {
+  welcomeDelivery?: { queued?: boolean; status?: string; jobId?: string; error?: string } | null;
   canonicalSync?: { ok?: boolean; cadastro_id?: string; error?: string } | null;
   idempotent?: boolean;
   reused?: boolean;
@@ -35,5 +37,7 @@ export function cadastroSendResult(
       ? 'Cadastro enviado com sucesso ao ERP. Documento enfileirado para sincronizacao.'
       : 'Cadastro enviado com sucesso ao ERP.';
   }
-  return { persisted, attachmentQueued, message, complete: persisted && (!hasAttachment || attachmentQueued) };
+  const emailMessage = welcomeDeliveryMessage(response.welcomeDelivery);
+  if (emailMessage) message += ` ${emailMessage}`;
+  return { persisted, attachmentQueued, message, complete: persisted && (!hasAttachment || attachmentQueued) && response.welcomeDelivery?.queued !== false };
 }

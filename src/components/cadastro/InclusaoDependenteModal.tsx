@@ -1,3 +1,4 @@
+import { validHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
 import { isPlanHidden } from '../../lib/planVisibility';
 import { useState, useEffect, useRef } from 'react';
 import { X, Search, Plus, Trash, Loader2, Save } from 'lucide-react';
@@ -120,6 +121,9 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
   const [responsaveisEncontrados, setResponsaveisEncontrados] = useState<ResponsavelFinanceiro[]>([]);
   const [responsavelSelecionado, setResponsavelSelecionado] = useState<ResponsavelFinanceiro | null>(null);
   const [dependentes, setDependentes] = useState<DependenteForm[]>([]);
+  const [titularEmail, setTitularEmail] = useState('');
+  const [erpCompleted, setErpCompleted] = useState(false);
+  const operationId = useRef(crypto.randomUUID());
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [uploadingFileIndex, setUploadingFileIndex] = useState<number | null>(null);
@@ -163,6 +167,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
   };
 
   const buildDraftPayload = () => ({
+    titularEmail,
+    operationId: operationId.current,
     tipoBusca,
     valorBusca,
     responsaveisEncontrados,
@@ -259,6 +265,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
 
     const draft = loadDraft('inclusao-dependente-modal', profile.id) as any;
     if (draft) {
+      setTitularEmail(draft.titularEmail || "");
+      if (draft.operationId) operationId.current = draft.operationId;
       setTipoBusca(draft.tipoBusca || 'codigo');
       setValorBusca(draft.valorBusca || '');
       setResponsaveisEncontrados(draft.responsaveisEncontrados || []);
@@ -282,7 +290,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
     }
 
     saveDraft('inclusao-dependente-modal', buildDraftPayload(), profile.id);
-  }, [profile?.id, tipoBusca, valorBusca, responsaveisEncontrados, responsavelSelecionado, dependentes, selectedVendedor, selectedAdesionista, planosEmpresa, empresaCompleta, empresaCodigo, empresaNome, currentStep]);
+  }, [profile?.id, titularEmail, tipoBusca, valorBusca, responsaveisEncontrados, responsavelSelecionado, dependentes, selectedVendedor, selectedAdesionista, planosEmpresa, empresaCompleta, empresaCodigo, empresaNome, currentStep]);
 
   useEffect(() => {
     dependentesRef.current = dependentes;
@@ -450,6 +458,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       return;
     }
 
+    if (responsavelSelecionado?.codigo !== responsavel.codigo) setTitularEmail('');
     setResponsavelSelecionado(responsavel);
     setCurrentStep(1);
     setDependentesState([]);
@@ -1119,6 +1128,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         status: 'incompleto',
         status_adesao_id: statusId,
         tipo_cadastro: 'inclusao_dependente',
+        contatos: [{ tipo: 'email', valor: titularEmail.trim(), principal: true }],
         responsavel_financeiro_codigo: responsavelSelecionado.codigo,
         responsavel_financeiro_nome: responsavelSelecionado.nome,
         responsavel_financeiro_cpf: responsavelSelecionado.cpf,
@@ -1178,6 +1188,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
   };
 
   const handleEnviar = async () => {
+    if (erpCompleted) return;
+    if (!validHolderEmail(titularEmail)) { setError('Informe um e-mail valido do titular antes de concluir.'); return; }
     setError('');
     setSuccess('');
     persistInclusaoDraftNow();
@@ -1299,6 +1311,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       };
 
       const payload = {
+        titularEmail: titularEmail.trim(),
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {
@@ -1322,6 +1335,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
+            'X-Idempotency-Key': operationId.current,
           },
           body: JSON.stringify(payload),
         }
@@ -1333,6 +1347,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         throw new Error(result.error || 'Erro ao incluir dependente');
       }
 
+      setErpCompleted(true);
       if (!result.data || !result.data.dados) {
         const errorMsg = result.data?.mensagem || 'Erro: Resposta inválida da API';
         throw new Error(errorMsg);
@@ -1447,6 +1462,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         const historicoInclusao = {
           status: 'enviado',
           tipo_cadastro: 'inclusao_dependente',
+          contatos: [{ tipo: 'email', valor: titularEmail.trim(), principal: true }],
           created_by: profile!.id,
           team_id: profile?.team_id || null,
           responsavel_financeiro_codigo: responsavelSelecionado.codigo,
@@ -1494,7 +1510,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         console.error('[InclusaoDependente] ERP concluiu, mas houve falha no registro gerencial:', historicoError);
       }
 
-      setSuccess('Dependente(s) incluído(s) com sucesso! Arquivos em fila de envio.');
+      setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
+      if (result.welcomeDelivery?.queued === false) return;
       setTimeout(() => {
         clearInclusaoDraft();
         onSuccess();
@@ -2059,6 +2076,13 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
             </>
           )}
 
+          {responsavelSelecionado && (
+            <div className="mb-4">
+              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular *</label>
+              <Input id="titular-email" type="email" value={titularEmail} onChange={event => setTitularEmail(event.target.value)} disabled={erpCompleted || enviando} placeholder="titular@exemplo.com" />
+              <p className="text-xs text-slate-600 mt-1">O Aceite e os documentos de cobertura aplicaveis serao enviados para este e-mail.</p>
+            </div>
+          )}
           {error && (
             <div className="space-y-2">
               <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
@@ -2124,7 +2148,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
             {currentStep === 1 ? (
               <Button
                 onClick={handleNextStep}
-                disabled={enviando || salvandoPendente || uploadingFileIndex !== null || !responsavelSelecionado}
+                disabled={erpCompleted || enviando || salvandoPendente || uploadingFileIndex !== null || !responsavelSelecionado}
                 className="w-full sm:w-auto"
               >
                 Seguinte
@@ -2134,7 +2158,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
                 <Button
                   variant="secondary"
                   onClick={handleBackToStepOne}
-                  disabled={enviando || salvandoPendente || uploadingFileIndex !== null}
+                  disabled={erpCompleted || enviando || salvandoPendente || uploadingFileIndex !== null}
                   className="w-full sm:w-auto"
                 >
                   Voltar
@@ -2142,7 +2166,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
 
                 <Button
                   onClick={handleEnviar}
-                  disabled={enviando || salvandoPendente || !responsavelSelecionado || dependentes.filter(d => d.saved).length === 0}
+                  disabled={erpCompleted || enviando || salvandoPendente || !responsavelSelecionado || dependentes.filter(d => d.saved).length === 0}
                   className="w-full sm:w-auto"
                 >
                   {enviando ? (

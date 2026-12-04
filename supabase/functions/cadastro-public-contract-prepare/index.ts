@@ -1,3 +1,4 @@
+import { renderTemplate } from "../_shared/contract-template.ts";
 import { loadCadastroRules, isBlockedByCadastroRules, isHiddenCadastroPlan, isInvalidCadastroCompany, validateCurrentCompany, selectErpMemberCandidates } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
@@ -96,11 +97,7 @@ const fetchCurrentPlans = async (companyCode: number) => {
   return { plans: plans.map(sanitizePlan).filter((item: any) => item.Plano > 0), vigenciaMeses, codigoSituacao: empresa.CodigoSituacao ?? empresa.codigoSituacao };
 };
 
-const renderTemplate = (body: string, values: Record<string, string>) => {
-  let rendered = body;
-  for (const [key, value] of Object.entries(values)) rendered = rendered.split(`{{${key}}}`).join(value);
-  return rendered;
-};
+
 
 
 

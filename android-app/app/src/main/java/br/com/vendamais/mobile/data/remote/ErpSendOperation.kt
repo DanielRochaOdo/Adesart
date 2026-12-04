@@ -51,7 +51,7 @@ internal object ErpSendOperation {
             hasAttachment -> "Cadastro enviado com sucesso ao ERP. Documento enfileirado para sincronizacao."
             else -> "Cadastro enviado com sucesso ao ERP."
         }
-        return CadastroSendResult(persisted, queued, message)
+        return CadastroSendResult(persisted, queued, listOf(message, HolderEmail.deliveryMessage(response)).filter { it.isNotBlank() }.joinToString(" "))
     }
 
     private fun attachmentConfirmed(queue: JsonObject?): Boolean =

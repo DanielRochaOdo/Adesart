@@ -16,6 +16,7 @@ const escapeHtml = (value: string) =>
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 export const sellerWhatsappUrl = (rawPhone: unknown): string | null => {
+  if (!/^[+\d\s().-]+$/.test(String(rawPhone ?? ""))) return null;
   const digits = String(rawPhone ?? "").replace(/\D/g, "");
   const national = digits.startsWith("55") && (digits.length === 12 || digits.length === 13)
     ? digits.slice(2)

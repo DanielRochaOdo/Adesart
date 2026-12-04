@@ -1,6 +1,6 @@
 import { loadCadastroRules, isHiddenCadastroPlan, isInvalidCadastroCompany, isActiveTitularForInclusion } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { PDFDocument, StandardFonts } from "npm:pdf-lib@1.17.1";
+import { contractPdf } from "../_shared/contract-pdf.ts";
 import {
   corsHeaders,
   createServiceClient,
@@ -159,73 +159,7 @@ const reconcileDependentsInErp = async (memberCode: number, cpfs: string[]) => {
 };
 
 
-const makeAcceptedPdf = async (text: string, acceptedAt: string) => {
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const width = 595.28;
-  const height = 841.89;
-  const margin = 48;
-  const size = 9.5;
-  const lineHeight = 13;
-  const maxWidth = width - margin * 2;
-
-  const clean = (value: string) => value
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, "");
-
-  const wrap = (value: string) => {
-    const out: string[] = [];
-    let line = "";
-    for (const word of clean(value).split(/\s+/)) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (font.widthOfTextAtSize(candidate, size) <= maxWidth) line = candidate;
-      else {
-        if (line) out.push(line);
-        line = word;
-      }
-    }
-    if (line) out.push(line);
-    return out.length ? out : [""];
-  };
-
-  let page = pdf.addPage([width, height]);
-  let y = height - margin;
-  const ensure = () => {
-    if (y < margin + lineHeight * 2) {
-      page = pdf.addPage([width, height]);
-      y = height - margin;
-    }
-  };
-
-  page.drawText("ODONTOART - CONTRATO DE ADESAO", { x: margin, y, size: 13, font: bold });
-  y -= 24;
-
-  for (const paragraph of clean(text).split("\n")) {
-    ensure();
-    if (!paragraph.trim()) {
-      y -= lineHeight;
-      continue;
-    }
-    for (const line of wrap(paragraph)) {
-      ensure();
-      page.drawText(line, { x: margin, y, size, font });
-      y -= lineHeight;
-    }
-    y -= 3;
-  }
-
-  y -= 8;
-  for (const line of wrap(`Aceite eletrônico realizado em ${acceptedAt}`)) {
-    ensure();
-    page.drawText(line, { x: margin, y, size, font });
-    y -= lineHeight;
-  }
-
-  return new Uint8Array(await pdf.save());
-};
+const makeAcceptedPdf = (text: string, acceptedAt: string) => contractPdf(text, { acceptedAt });
 
 const triggerDeliveryWorker = async (contractSessionId: string) => {
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";

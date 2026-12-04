@@ -1,78 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { PDFDocument, StandardFonts } from "npm:pdf-lib@1.17.1";
+import { contractPdf } from "../_shared/contract-pdf.ts";
 import {
   corsHeaders, createServiceClient, getRequestIp, hashSensitiveValue,
   jsonResponse, resolveAttempt, sha256, upsertLinkPendingJourney,
 } from "../_shared/public-flow.ts";
 
 // Mesmo formato do PDF de aceite usado no fluxo de envio imediato.
-async function makePdf(text: string, acceptance: { acceptedAt: string }) {
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const W = 595.28;
-  const H = 841.89;
-  const M = 48;
-  const S = 9.5;
-  const L = 13;
-  const MAX = W - M * 2;
-
-  const clean = (v: string) => v
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, "");
-
-  const wrap = (v: string) => {
-    const out: string[] = [];
-    let line = "";
-    for (const w of clean(v).split(/\s+/)) {
-      const candidate = line ? `${line} ${w}` : w;
-      if (font.widthOfTextAtSize(candidate, S) <= MAX) line = candidate;
-      else {
-        if (line) out.push(line);
-        line = w;
-      }
-    }
-    if (line) out.push(line);
-    return out.length ? out : [""];
-  };
-
-  let page = pdf.addPage([W, H]);
-  let y = H - M;
-  const ensure = () => {
-    if (y < M + L * 2) {
-      page = pdf.addPage([W, H]);
-      y = H - M;
-    }
-  };
-
-  page.drawText("ODONTOART - CONTRATO DE ADESAO", { x: M, y, size: 13, font: bold });
-  y -= 24;
-
-  for (const p of clean(text).split("\n")) {
-    ensure();
-    if (!p.trim()) {
-      y -= L;
-      continue;
-    }
-    for (const line of wrap(p)) {
-      ensure();
-      page.drawText(line, { x: M, y, size: S, font });
-      y -= L;
-    }
-    y -= 3;
-  }
-
-  y -= 8;
-  for (const line of wrap(`Aceite eletrônico realizado em ${acceptance.acceptedAt}`)) {
-    ensure();
-    page.drawText(line, { x: M, y, size: S, font });
-    y -= L;
-  }
-
-  return new Uint8Array(await pdf.save());
-}
+const makePdf = contractPdf;
 
 
 Deno.serve(async (req: Request) => {

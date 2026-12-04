@@ -1,5 +1,6 @@
 package br.com.vendamais.mobile.ui.screens
 
+import br.com.vendamais.mobile.data.remote.HolderEmail
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -193,6 +194,11 @@ fun InclusaoDependenteDialog(
     var loadingBusca by rememberSaveable { mutableStateOf(false) }
     var salvando by rememberSaveable { mutableStateOf(false) }
     var enviando by rememberSaveable { mutableStateOf(false) }
+    var titularEmail by rememberSaveable(cadastro?.id) { mutableStateOf(
+        (cadastro?.contatos as? JsonArray)?.mapNotNull { it as? JsonObject }
+            ?.firstOrNull { it["tipo"]?.jsonPrimitive?.contentOrNull == "email" }
+            ?.get("valor")?.jsonPrimitive?.contentOrNull.orEmpty()
+    ) }
     // O cadastro identifica esta operação mesmo quando a conexão cair.
     var envioCadastroId by rememberSaveable(cadastro?.id) { mutableStateOf(cadastro?.id) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -318,6 +324,8 @@ fun InclusaoDependenteDialog(
             empresaNome.takeIf { it.isNotBlank() } ?: responsavelAtual.empresa.orEmpty()
         }
         val payload = buildCadastroPayload(
+            titularEmail = if (isLinkPending) null else titularEmail,
+            existingContacts = cadastro?.contatos,
             profileId = if (isLinkPending) cadastro?.createdBy.orEmpty() else profile?.id.orEmpty(),
             teamId = if (isLinkPending) cadastro?.teamId else profile?.teamId,
             responsavel = responsavelAtual,
@@ -723,6 +731,8 @@ fun InclusaoDependenteDialog(
         }
 
         val payload = buildCadastroPayload(
+            titularEmail = if (isLinkPending) null else titularEmail,
+            existingContacts = cadastro?.contatos,
             profileId = if (isLinkPending) cadastro?.createdBy.orEmpty() else profile?.id.orEmpty(),
             teamId = if (isLinkPending) cadastro?.teamId else profile?.teamId,
             responsavel = responsavel,
@@ -755,6 +765,10 @@ fun InclusaoDependenteDialog(
     }
 
     suspend fun enviarDependentes() {
+        if (!isLinkPending && !HolderEmail.valid(titularEmail)) {
+            localError = "Informe um e-mail valido do titular antes de concluir."
+            return
+        }
         val responsavel = responsavelSelecionado ?: run {
             localError = "Selecione um responsavel financeiro."
             return
@@ -795,6 +809,8 @@ fun InclusaoDependenteDialog(
 
         val adesionista = resolveAdesionista()
         val prePayload = buildCadastroPayload(
+            titularEmail = if (isLinkPending) null else titularEmail,
+            existingContacts = cadastro?.contatos,
             profileId = if (isLinkPending) cadastro?.createdBy.orEmpty() else profile?.id.orEmpty(),
             teamId = if (isLinkPending) cadastro?.teamId else profile?.teamId,
             responsavel = responsavel,
@@ -821,6 +837,7 @@ fun InclusaoDependenteDialog(
 
         val response = viewModel.enviarInclusaoDependente(
             payload = buildErpPayload(
+                titularEmail = titularEmail,
                 responsavelCodigo = responsavel.codigo,
                 parceiroCodigo = codigoParceiro,
                 adesionistaCodigo = adesionista?.externalId?.toIntOrNull() ?: 0,
@@ -839,6 +856,8 @@ fun InclusaoDependenteDialog(
         val hasAttachments = base.any { it.arquivo != null }
         try {
         val finalPayloadBase = buildCadastroPayload(
+            titularEmail = if (isLinkPending) null else titularEmail,
+            existingContacts = cadastro?.contatos,
             profileId = if (isLinkPending) cadastro?.createdBy.orEmpty() else profile?.id.orEmpty(),
             teamId = if (isLinkPending) cadastro?.teamId else profile?.teamId,
             responsavel = responsavel,
@@ -910,6 +929,7 @@ fun InclusaoDependenteDialog(
         } else {
             "Dependentes incluidos com sucesso."
         }
+        successDialogMessage = listOfNotNull(successDialogMessage, HolderEmail.deliveryMessage(confirmedResponse)).filter { it.isNotBlank() }.joinToString(" ")
         } catch (postCommitError: Exception) {
             // O ERP já confirmou: falha gerencial/anexo NÃO transforma sucesso
             // em erro nem autoriza novo envio. O rascunho e ID são preservados.
@@ -1143,6 +1163,7 @@ fun InclusaoDependenteDialog(
                     resultados.forEachIndexed { index, item ->
                         Surface(
                             onClick = {
+                                if (responsavelSelecionado?.codigo != item.codigo) titularEmail = ""
                                 responsavelSelecionado = item
                                 empresaCodigo = item.codigoEmpresa
                                 empresaNome = item.empresa
@@ -1226,6 +1247,17 @@ fun InclusaoDependenteDialog(
                     }
                 }
 
+                if (!isLinkPending && responsavelSelecionado != null) {
+                    OutlinedTextField(
+                        value = titularEmail,
+                        onValueChange = { titularEmail = it },
+                        label = { Text("E-mail do titular *") },
+                        supportingText = { Text("Destino do Aceite e das coberturas aplicaveis.") },
+                        enabled = !enviando && !salvando,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 responsavelSelecionado?.let { responsavel ->
                     WebCard {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1972,6 +2004,8 @@ private fun validateCpf(cpfDigits: String): Boolean {
 }
 
 private fun buildCadastroPayload(
+    titularEmail: String?,
+    existingContacts: JsonElement?,
     profileId: String,
     teamId: String?,
     responsavel: ResponsavelFinanceiroResumo,
@@ -2006,6 +2040,14 @@ private fun buildCadastroPayload(
     }
 
     return buildJsonObject {
+        if (titularEmail != null) put("contatos", buildJsonArray {
+            (existingContacts as? JsonArray)?.forEach { contact ->
+                if ((contact as? JsonObject)?.get("tipo")?.jsonPrimitive?.contentOrNull != "email") add(contact)
+            }
+            if (titularEmail.isNotBlank()) add(buildJsonObject {
+                put("tipo", "email"); put("valor", titularEmail.trim()); put("principal", true)
+            })
+        })
         put("created_by", profileId)
         if (!teamId.isNullOrBlank()) put("team_id", teamId)
         put("status", status)
@@ -2034,6 +2076,7 @@ private fun buildCadastroPayload(
 }
 
 private fun buildErpPayload(
+    titularEmail: String,
     responsavelCodigo: Int,
     parceiroCodigo: Int,
     adesionistaCodigo: Int,
@@ -2042,6 +2085,7 @@ private fun buildErpPayload(
 ): JsonObject {
     val mesAnoAtual = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
     return buildJsonObject {
+        put("titularEmail", titularEmail.trim())
         put(
             "dados",
             buildJsonObject {

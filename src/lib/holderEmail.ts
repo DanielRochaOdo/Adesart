@@ -1,0 +1,6 @@
+export const validHolderEmail = (value: string) => value.trim().length <= 254 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value.trim());
+export function welcomeDeliveryMessage(delivery?: { queued?: boolean; status?: string; jobId?: string; error?: string } | null) {
+  if (!delivery) return '';
+  if (!delivery.queued) return `A operacao foi concluida no ERP, mas o e-mail precisa de verificacao. Referencia: ${delivery.jobId}. ${delivery.error || ''} Nao reenvie o cadastro.`;
+  return delivery.status === 'sent' ? 'E-mail enviado ao titular.' : 'E-mail do titular enfileirado para envio.';
+}

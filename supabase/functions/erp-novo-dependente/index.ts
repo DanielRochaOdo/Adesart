@@ -1,3 +1,4 @@
+import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
 import { loadCadastroRules, isBlockedByCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, selectErpMemberCandidates, isActiveTitularForInclusion, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
@@ -157,7 +158,7 @@ const preflightPendingDependentInclusion = async (
     }
   }
 
-  return { holderActive, holderCpf, holderBlocked, companyBlocked, duplicates };
+  return { holderActive, holderCpf, holderBlocked, companyBlocked, duplicates, holder };
 };
 
 const resolveDependentTarget = async (
@@ -429,6 +430,7 @@ Deno.serve(async (req: Request) => {
 
   let pendingIdForError: string | null = null;
   let erpCommitted = false;
+  let completionJobId: string | null = null;
 
   try {
     const body = await req.json();
@@ -904,6 +906,7 @@ Deno.serve(async (req: Request) => {
         .from("api_logs")
         .select("response_body")
         .eq("endpoint", "erp-novo-dependente")
+        .eq("user_id", auth.user.id)
         .eq("success", true)
         .contains("request_body", { idempotency_key: idempotencyKey })
         .order("created_at", { ascending: false })
@@ -914,11 +917,14 @@ Deno.serve(async (req: Request) => {
       if (previousBody?.success === true && previousBody?.data) {
         return jsonResponse({
           ...previousBody,
+          welcomeDelivery: await existingInternalEmailResult(supabase, `dependentes:${auth.user.id}:${cadastroId || idempotencyKey}`),
           idempotent: true,
           reused: true,
         }, 200);
       }
     }
+
+    if (!cadastroId && !idempotencyKey) return jsonResponse({ error: "Identificacao da operacao obrigatoria.", code: "OPERATION_ID_REQUIRED" }, 400);
 
     const duplicateInRequest = findDuplicateParticipantCpf(null, requestedDependents);
     if (duplicateInRequest) return jsonResponse(duplicateParticipantCpfResponse(duplicateInRequest), 409);
@@ -927,6 +933,7 @@ Deno.serve(async (req: Request) => {
     }
 
     let regularPreflightBeforeSend: {
+      holder?: any;
       holderActive: boolean;
       holderCpf: string;
       holderBlocked: boolean;
@@ -979,6 +986,18 @@ Deno.serve(async (req: Request) => {
         dependentes: regularPreflightBeforeSend.duplicates,
       }, 422);
     }
+
+    const completionOperationKey = `dependentes:${auth.user.id}:${cadastroId || idempotencyKey}`;
+    let resolvedEmail: { email: string; source: string };
+    try { resolvedEmail = resolveInternalHolderEmail(body, regularPreflightBeforeSend.holder); }
+    catch (error) { return jsonResponse({ error: (error as Error).message, code: 'HOLDER_EMAIL_REQUIRED' }, 400); }
+    completionJobId = await prepareInternalEmail(supabase, {
+      key: completionOperationKey, owner: auth.user.id, kind: "inclusao_dependente", email: resolvedEmail.email, emailSource: resolvedEmail.source,
+      holderName: String(regularPreflightBeforeSend.holder?.nome || ""),
+      holderCpf: regularPreflightBeforeSend.holderCpf,
+      companyCode: Number(regularPreflightBeforeSend.holder?.codigoDaEmpresa),
+      sellerCode: Number(body.dados.parceiro.codigo), participants: requestedDependents,
+    });
 
     const response = await fetch(ERP_URL, {
       method: "POST",
@@ -1066,6 +1085,7 @@ Deno.serve(async (req: Request) => {
         cadastro_id: cadastroId || null,
         idempotency_key: idempotencyKey || null,
         link_pending: false,
+        completion_operation_key: completionOperationKey,
       },
       response_body: ok
         ? responseBody
@@ -1079,9 +1099,12 @@ Deno.serve(async (req: Request) => {
       console.warn("[erp-novo-dependente] falha ao registrar api_logs:", legacyLogError.message);
     }
 
+    if (!ok) await recordEmailErpFailure(supabase, completionJobId, String(responseBody.error));
+    if (ok) responseBody.welcomeDelivery = await internalEmailResult(supabase, completionJobId);
     return jsonResponse(responseBody, ok ? 200 : Math.max(response.status, 400));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (completionJobId) await recordEmailErpFailure(supabase, completionJobId, message);
     console.error("[erp-novo-dependente]", error);
 
     if (pendingIdForError) {

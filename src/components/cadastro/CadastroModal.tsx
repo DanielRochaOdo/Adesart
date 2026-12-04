@@ -1,3 +1,4 @@
+import { validHolderEmail } from "../../lib/holderEmail";
 import { useState, useEffect, useRef } from 'react';
 import { X, Save, Send, Trash2, Loader2, Plus, Trash, ArrowLeft } from 'lucide-react';
 import { Input } from '../Input';
@@ -792,6 +793,10 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   };
 
   const validateCadastro = (requireArquivo: boolean) => {
+    if (requireArquivo && !cadastroAtual.link_pendencia_id && !validHolderEmail(formData.contatos.find(c => c.tipo === 'email')?.valor || '')) {
+      setError('Informe um e-mail valido do titular antes de concluir.');
+      return false;
+    }
     setError('');
     setSuccess('');
 

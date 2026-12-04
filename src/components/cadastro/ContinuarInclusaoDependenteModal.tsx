@@ -1,3 +1,4 @@
+import { validHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
 import { isPlanHidden } from '../../lib/planVisibility';
 import { X, Loader2, AlertCircle, CheckCircle2, Upload, Plus, Trash2, Save } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
@@ -176,6 +177,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
 
   const [loading, setLoading] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [titularEmail, setTitularEmail] = useState((Array.isArray(cadastro.contatos) ? cadastro.contatos : []).find((c: any) => c.tipo === 'email')?.valor || '');
+  const [erpCompleted, setErpCompleted] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [pendingCompression, setPendingCompression] = useState<{ index: number; file: File } | null>(null);
@@ -216,6 +219,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const buildDraftPayload = () => ({
+    titularEmail,
     dependentes: dependentesRef.current,
     selectedVendedor,
     selectedAdesionista,
@@ -402,6 +406,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     const draft = loadDraft('continuar-inclusao-dependente-modal', profile.id, cadastro.id) as any;
     if (draft) {
       restoredDraftRef.current = true;
+      if (typeof draft.titularEmail === "string") setTitularEmail(draft.titularEmail);
       setDependentesState(draft.dependentes || []);
       setSelectedVendedor(draft.selectedVendedor || cadastro.vendedor_id || '');
       setSelectedAdesionista(draft.selectedAdesionista || cadastro.adesionista_id || '');
@@ -422,7 +427,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     }
 
     saveDraft('continuar-inclusao-dependente-modal', buildDraftPayload(), profile.id, cadastro.id);
-  }, [profile?.id, cadastro.id, dependentes, selectedVendedor, selectedAdesionista, selectedEmpresa, empresaCodigo, empresaNome, empresaObservacao, planosEmpresa, currentStep]);
+  }, [profile?.id, cadastro.id, titularEmail, dependentes, selectedVendedor, selectedAdesionista, selectedEmpresa, empresaCodigo, empresaNome, empresaObservacao, planosEmpresa, currentStep]);
 
   useEffect(() => {
     dependentesRef.current = dependentes;
@@ -1118,6 +1123,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   };
 
   const handleSubmit = async () => {
+    if (erpCompleted) return;
     setError('');
     setSuccess('');
 
@@ -1254,7 +1260,14 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         adesionista: codigoAdesionista || 0
       };
 
+      if (!isLinkPending && !validHolderEmail(titularEmail)) throw new Error('Informe um e-mail valido do titular antes de concluir.');
+      if (!isLinkPending) {
+        const contatos = [...(Array.isArray(cadastro.contatos) ? cadastro.contatos : []).filter((c: any) => c.tipo !== 'email'), { tipo: 'email', valor: titularEmail.trim(), principal: true }];
+        const { error: emailError } = await supabase.from('cadastros').update({ contatos }).eq('id', cadastro.id).select('id').single();
+        if (emailError) throw emailError;
+      }
       const payload = {
+        titularEmail: titularEmail.trim(),
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {
@@ -1279,6 +1292,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
             'X-Cadastro-Id': cadastro.id,
+            'X-Idempotency-Key': `inclusao-dependente:${cadastro.id}`,
           },
           body: JSON.stringify(payload),
         }
@@ -1290,6 +1304,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         throw new Error(result.error || 'Erro ao incluir dependente');
       }
 
+      setErpCompleted(true);
       if (!result.data || !result.data.dados) {
         const errorMsg = result.data?.mensagem || 'Erro: Resposta inválida da API';
         throw new Error(errorMsg);
@@ -1432,7 +1447,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         );
       }
 
-      setSuccess('Dependentes incluídos com sucesso!');
+      setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
+      if (result.welcomeDelivery?.queued === false) return;
       setTimeout(() => {
         clearContinuarDraft();
         onSuccess();
@@ -1581,6 +1597,13 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         </div>
 
         <div className="p-6 space-y-6">
+          {!isLinkPending && (
+            <div className="mb-4">
+              <label htmlFor="titular-email" className="block text-sm font-medium mb-1">E-mail do titular *</label>
+              <Input id="titular-email" type="email" value={titularEmail} onChange={event => setTitularEmail(event.target.value)} disabled={erpCompleted || loading} placeholder="titular@exemplo.com" />
+              <p className="text-xs text-slate-600 mt-1">O Aceite e os documentos de cobertura aplicaveis serao enviados para este e-mail.</p>
+            </div>
+          )}
           {error && (
             <div className="space-y-2">
               <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
@@ -1760,7 +1783,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                     value={dep.parentesco || 0}
                     onChange={(e) => updateDependente(index, 'parentesco', parseInt(e.target.value))}
                     required
-                    disabled={loading || parentescos.length === 0}
+                    disabled={erpCompleted || loading || parentescos.length === 0}
                   >
                     <option value={0}>
                       {parentescos.length === 0 ? 'Carregando...' : 'Selecione'}
@@ -2001,7 +2024,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
           <Button
             onClick={handleSalvarRascunho}
             variant="secondary"
-            disabled={loading || salvando}
+            disabled={erpCompleted || loading || salvando}
             className="flex items-center gap-2"
           >
             {salvando ? (
@@ -2023,7 +2046,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             {currentStep === 1 ? (
               <Button
                 onClick={handleNextStep}
-                disabled={loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
               >
                 Seguinte
               </Button>
@@ -2032,13 +2055,13 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
                 <Button
                   onClick={() => setCurrentStep(1)}
                   variant="secondary"
-                  disabled={loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                  disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
                 >
                   Voltar
                 </Button>
                 <Button
                   onClick={handleSubmit}
-                  disabled={loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
+                  disabled={erpCompleted || loading || salvando || dependentes.some(d => d.uploadingFile || d.consultingLemmit)}
                 >
                   {loading ? (
                     <>

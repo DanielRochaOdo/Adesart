@@ -6,3 +6,7 @@ project_id = "plonbokgcxwsdqfyjkwl"
 # service role ou JWT de ADMINISTRADOR.
 [functions.erp-process-upload-queue]
 verify_jwt = false
+
+# Dedicated internal token checked by the handler; public callers remain rejected.
+[functions.process-contract-deliveries]
+verify_jwt = false

@@ -124,3 +124,13 @@ O workflow `Verificar paridade Android` impede:
 
 A paridade funcional deve ser ampliada com testes sempre que uma regra compartilhada
 for alterada.
+
+## Aceite e e-mail na conclusao interna
+
+Web e Android exigem e-mail do titular em nova adesao e inclusao; iOS utiliza o Web canonico.
+Inclusao envia `titularEmail` ao backend, sem encaminha-lo ao payload ERP. O backend prepara
+uma unica entrega por operacao e libera o envio somente ao persistir confirmacao ERP.
+PDF automatico "Aceite" nao representa assinatura do titular; anexo do vendedor fica excluido.
+Somente o aceite e anexado nos fluxos internos por ora. `welcomeDelivery` distingue fila/erro de entrega
+sem transformar uma adesao concluida em falha de cadastro. Shared/iOS nao possuem SMTP,
+geracao de PDF nem regras locais de cobertura. Contrato detalhado em `contracts/business-rules/cadastro.md`.

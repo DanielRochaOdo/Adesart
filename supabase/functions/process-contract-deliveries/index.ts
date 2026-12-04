@@ -1,3 +1,5 @@
+import { internalAceitePdf } from "../_shared/internal-aceite-pdf.ts";
+import { prepareInternalContract } from '../_shared/internal-contract.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import nodemailer from "npm:nodemailer@6.9.16";
 import { Buffer } from "node:buffer";
@@ -116,6 +118,34 @@ const loadCoverageAttachments = async (supabase: any, payload: any) => {
     }
   }
   return attachments;
+};
+
+const prepareInternalDocument = async (supabase: any, job: any) => {
+  if (!job.payload?.internalCompletion || job.payload.storagePath) return job.payload;
+  if (!job.payload.contract) {
+    // Upgrade only the first release's unfinished jobs from their persisted ERP snapshot.
+    if (!String(job.operation_key).startsWith('adesao:')) throw new Error('LEGACY_CONTRACT_MANUAL_REVIEW_REQUIRED');
+    const { data: cadastro, error } = await supabase.from('cadastros')
+      .select('cpf,empresa_raw,payload_erp,status,erp_response').eq('id', job.operation_key.slice(7)).single();
+    if (error || cadastro?.status !== 'enviado' || cadastro?.erp_response?.success !== true) throw new Error('LEGACY_CONTRACT_SOURCE_UNAVAILABLE');
+    const savedCompany = cadastro.empresa_raw?.raw || cadastro.empresa_raw;
+    if (!savedCompany?.Vigencia) throw new Error('LEGACY_CONTRACT_DURATION_UNAVAILABLE');
+    const participants = cadastro.payload_erp?.dados?.dependente;
+    if (!Array.isArray(participants) || JSON.stringify(participants.map((p: any) => ({ nome: String(p.nome || ''), plano: Number(p.plano) }))) !== JSON.stringify(job.payload.participants)) throw new Error('LEGACY_CONTRACT_PARTICIPANTS_MISMATCH');
+    job.payload = { ...job.payload, contract: await prepareInternalContract(supabase, {
+      holderCpf: cadastro.cpf, companyCode: job.payload.companyCode, kind: job.payload.kind, participants, savedCompany,
+    }), contractSource: 'persisted_cadastro_upgrade' };
+  }
+  const bytes = await internalAceitePdf(job.payload, job.id);
+  const storagePath = `internal/${job.id}/aceite.pdf`;
+  const { error } = await supabase.storage.from("contracts").upload(storagePath, bytes, { contentType: "application/pdf", upsert: true });
+  if (error) throw new Error(`ACEITE_STORAGE_FAILED:${error.message}`);
+  const payload = { ...job.payload, storagePath, pdfHash: await sha256(bytes),
+    coverageFiles: [] }; // Internal flows: only Aceite is approved for attachment for now.
+  const { data: saved, error: saveError } = await supabase.from("contract_delivery_jobs").update({ payload })
+    .eq("id", job.id).eq("processing_token", job.processing_token).select("id").single();
+  if (saveError || !saved) throw new Error(`ACEITE_SNAPSHOT_SAVE_FAILED:${saveError?.message || "lease lost"}`);
+  return payload;
 };
 
 const sendEmail = async (supabase: any, payload: any, jobId: string) => {
@@ -304,7 +334,7 @@ const sendErpDocument = async (supabase: any, payload: any) => {
 };
 
 const finishJob = async (supabase: any, job: any, response: any) => {
-  await supabase.from("contract_delivery_jobs").update({
+  const { data: updated, error: updateError } = await supabase.from("contract_delivery_jobs").update({
     status: "sent",
     attempts: Number(job.attempts || 0) + 1,
     sent_at: new Date().toISOString(),
@@ -313,7 +343,10 @@ const finishJob = async (supabase: any, job: any, response: any) => {
     last_error: null,
     response,
     updated_at: new Date().toISOString(),
-  }).eq("id", job.id);
+  }).eq("id", job.id).eq("processing_token", job.processing_token).select("id").single();
+  if (updateError || !updated) throw new Error(`DELIVERY_LEASE_UPDATE_FAILED:${updateError?.message || job.id}`);
+
+  if (!job.contract_session_id) return;
 
   const { data: remaining } = await supabase
     .from("contract_delivery_jobs")
@@ -336,7 +369,7 @@ const failJob = async (supabase: any, job: any, error: unknown) => {
   const minutes = retryMinutes[Math.min(attempts - 1, retryMinutes.length - 1)];
   const message = error instanceof Error ? error.message : String(error);
 
-  await supabase.from("contract_delivery_jobs").update({
+  const { data: updated, error: updateError } = await supabase.from("contract_delivery_jobs").update({
     status: finalFailure ? "failed" : "retry",
     attempts,
     next_attempt_at: finalFailure
@@ -346,9 +379,10 @@ const failJob = async (supabase: any, job: any, error: unknown) => {
     processing_started_at: null,
     last_error: message.slice(0, 1000),
     updated_at: new Date().toISOString(),
-  }).eq("id", job.id);
+  }).eq("id", job.id).eq("processing_token", job.processing_token).select("id").single();
+  if (updateError || !updated) throw new Error(`DELIVERY_LEASE_UPDATE_FAILED:${updateError?.message || job.id}`);
 
-  if (finalFailure) {
+  if (finalFailure && job.contract_session_id) {
     await supabase.from("public_contract_sessions").update({
       status: "needs_attention",
       updated_at: new Date().toISOString(),
@@ -359,12 +393,19 @@ const failJob = async (supabase: any, job: any, error: unknown) => {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   if (req.method !== "POST") return jsonResponse({ error: "Metodo nao permitido" }, 405);
-  if (!authorizeServiceRequest(req)) return jsonResponse({ error: "Nao autorizado" }, 401);
-
   const supabase = createServiceClient();
   try {
+    let authorized = authorizeServiceRequest(req);
+    const workerToken = req.headers.get('X-Contract-Worker-Token');
+    if (!authorized && workerToken) {
+      const { data, error } = await supabase.from('contract_delivery_worker_config').select('token').eq('singleton', true).single();
+      if (error) throw new Error('CONTRACT_WORKER_AUTH_CONFIG_UNAVAILABLE');
+      authorized = Boolean(data?.token && data.token === workerToken);
+    }
+    if (!authorized) return jsonResponse({ error: 'Nao autorizado' }, 401);
     const body = await req.json().catch(() => ({})) as { source?: string; contractSessionId?: string };
-    await supabase.rpc("reset_stuck_contract_delivery_jobs", { p_minutes: 15 });
+    const { error: resetError } = await supabase.rpc("reset_stuck_contract_delivery_jobs", { p_minutes: 15 });
+    if (resetError) throw resetError;
 
     let jobs: any[] | null = null;
     let error: any = null;
@@ -387,6 +428,7 @@ Deno.serve(async (req: Request) => {
     const results: Array<Record<string, unknown>> = [];
     for (const job of jobs || []) {
       try {
+        job.payload = await prepareInternalDocument(supabase, job);
         const response = job.channel === "email"
           ? await sendEmail(supabase, job.payload, job.id)
           : await sendErpDocument(supabase, job.payload);

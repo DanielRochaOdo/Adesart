@@ -9,10 +9,12 @@ export default defineConfig({
       // O workspace roda em um compartilhamento SMB (H:), onde fs.watch pode falhar.
       // Polling mantém o HMR funcionando em volumes de rede.
       usePolling: true,
+      ignored: ['**/android-app/**', '**/supabase/**', '**/verification.local/**'],
       interval: 1000,
     },
   },
   optimizeDeps: {
+    entries: ['index.html'],
     exclude: ['lucide-react'],
   },
 });

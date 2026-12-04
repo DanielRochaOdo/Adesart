@@ -887,6 +887,11 @@ class CadastroWorkflowRepository(
             }
 
             val baseData = CadastroPayloadBuilder.detailToBaseData(json, cadastro)
+            if (!isLinkPending) {
+                require(HolderEmail.valid(baseData.contatos.firstOrNull { it.tipo == "email" }?.valor.orEmpty())) {
+                    "Informe um e-mail valido do titular antes de concluir."
+                }
+            }
             val dependentes = CadastroPayloadBuilder.detailDependentes(json, cadastro, funcionarioCadastroId ?: 0)
             val payload = CadastroPayloadBuilder.buildErpPayload(
                 cadastro = baseData,

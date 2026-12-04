@@ -1,3 +1,4 @@
+import { existingInternalEmailResult, requireHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
 import { loadCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionEligibility, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
@@ -695,6 +696,7 @@ Deno.serve(async (req: Request) => {
   if (!auth) return jsonResponse({ error: "Autenticacao obrigatoria" }, 401);
 
   let pendingIdForError: string | null = null;
+  let completionJobId: string | null = null;
 
   try {
     const requestBody = await req.json();
@@ -746,6 +748,7 @@ Deno.serve(async (req: Request) => {
       ) {
         return jsonResponse({
           ...(existing.erp_response as Record<string, unknown>),
+          welcomeDelivery: await existingInternalEmailResult(supabase, `adesao:${cadastroId}`),
           idempotent: true,
           reused: true,
         });
@@ -1020,6 +1023,18 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (!existing?.link_pendencia_id) {
+      if (!cadastroId) return jsonResponse({ error: "Cadastro obrigatorio para concluir a adesao.", code: "CADASTRO_ID_REQUIRED" }, 400);
+      const emails = (responsavel.contatoResponsavelFinanceiro || []).filter((c: any) => Number(c.tipo) === 50);
+      let holderEmail: string;
+      try { holderEmail = requireHolderEmail(emails[0]?.dado); }
+      catch (error) { return jsonResponse({ error: (error as Error).message, code: "HOLDER_EMAIL_REQUIRED" }, 400); }
+      completionJobId = await prepareInternalEmail(supabase, {
+        key: `adesao:${cadastroId}`, owner: auth.user.id, kind: "adesao", email: holderEmail,
+        holderName: nomePayload, holderCpf: String(responsavel.cpf || existing?.cpf || ''), companyCode: empresaCodigoPayload,
+        sellerCode: Number(requestBody.dados.parceiro?.codigo), participants: requestBody.dados.dependente || [],
+      });
+    }
     const startedAt = Date.now();
     const response = await fetch(ERP_URL, {
       method: "POST",
@@ -1298,6 +1313,9 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (completionJobId && !ok) await recordEmailErpFailure(supabase, completionJobId, String(responseBody.error));
+    const welcomeDelivery = completionJobId && ok ? await internalEmailResult(supabase, completionJobId) : null;
+
     const { error: logError } = await supabase.from("api_logs").insert({
       user_id: auth.user.id,
       user_email: auth.user.email,
@@ -1330,6 +1348,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({
         ...responseBody,
         canonicalSync,
+        welcomeDelivery,
         attachmentQueue,
         attachmentQueues,
       }, 200);
@@ -1339,6 +1358,7 @@ Deno.serve(async (req: Request) => {
   } catch (error) {
     console.error("[erp-novo-usuario2]", error);
     const message = error instanceof Error ? error.message : String(error);
+    if (completionJobId) await recordEmailErpFailure(supabase, completionJobId, message);
 
     if (
       pendingIdForError &&
