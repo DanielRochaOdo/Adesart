@@ -206,6 +206,7 @@ fun CadastroEditorDialog(
     val scope = rememberCoroutineScope()
     val profile = state.profile
     val isLinkPending = !cadastro.linkPendenciaId.isNullOrBlank()
+    val emailConfirmation = rememberHolderEmailConfirmation()
     val enderecoInicial = remember(cadastro.id) { parseCadastroEndereco(cadastro.endereco) }
 
     var nome by rememberSaveable(cadastro.id) { mutableStateOf(cadastro.nome.orEmpty()) }
@@ -1223,6 +1224,10 @@ fun CadastroEditorDialog(
             return
         }
 
+        val confirmedEmail = if (isLinkPending) null else emailConfirmation.confirm(
+            contatos.firstOrNull { it.tipo == "email" && it.principal }?.valor.orEmpty()
+        )
+        if (!isLinkPending && confirmedEmail == null) { saving = false; return }
         val payload = buildPayload(requireStatus = false)
         if (payload == null) {
             Log.w("CadastroEditorDialog", "[$submitTraceId] blocked payloadNull")
@@ -1243,6 +1248,7 @@ fun CadastroEditorDialog(
             viewModel.sendSelectedCadastro(
                 cadastroSnapshot = cadastro,
                 payloadHint = payload,
+                confirmedHolderEmail = confirmedEmail,
             )
         }.onFailure { throwable ->
             Log.e("CadastroEditorDialog", "[$submitTraceId] sendSelectedCadastro threw synchronously", throwable)

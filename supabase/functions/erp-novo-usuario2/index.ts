@@ -1,4 +1,4 @@
-import { existingInternalEmailResult, requireHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
+import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
 import { loadCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionEligibility, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
@@ -1025,12 +1025,11 @@ Deno.serve(async (req: Request) => {
 
     if (!existing?.link_pendencia_id) {
       if (!cadastroId) return jsonResponse({ error: "Cadastro obrigatorio para concluir a adesao.", code: "CADASTRO_ID_REQUIRED" }, 400);
-      const emails = (responsavel.contatoResponsavelFinanceiro || []).filter((c: any) => Number(c.tipo) === 50);
-      let holderEmail: string;
-      try { holderEmail = requireHolderEmail(emails[0]?.dado); }
-      catch (error) { return jsonResponse({ error: (error as Error).message, code: "HOLDER_EMAIL_REQUIRED" }, 400); }
+      let recipient: { email: string; source: string };
+      try { recipient = resolveInternalHolderEmail(requestBody); }
+      catch (error) { return jsonResponse({ error: (error as Error).message, code: "HOLDER_EMAIL_CONFIRMATION_REQUIRED" }, 400); }
       completionJobId = await prepareInternalEmail(supabase, {
-        key: `adesao:${cadastroId}`, owner: auth.user.id, kind: "adesao", email: holderEmail,
+        key: `adesao:${cadastroId}`, owner: auth.user.id, kind: "adesao", email: recipient.email, emailSource: recipient.source,
         holderName: nomePayload, holderCpf: String(responsavel.cpf || existing?.cpf || ''), companyCode: empresaCodigoPayload,
         sellerCode: Number(requestBody.dados.parceiro?.codigo), participants: requestBody.dados.dependente || [],
       });
@@ -1039,7 +1038,7 @@ Deno.serve(async (req: Request) => {
     const response = await fetch(ERP_URL, {
       method: "POST",
       headers: { token: ERP_TOKEN, "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody),
+      body: JSON.stringify(Object.fromEntries(Object.entries(requestBody).filter(([key]) => !['titularEmail', 'titularEmailConfirmed'].includes(key)))),
       signal: AbortSignal.timeout(45_000),
     });
 

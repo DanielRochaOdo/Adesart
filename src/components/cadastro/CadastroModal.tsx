@@ -1,4 +1,5 @@
-import { validHolderEmail } from "../../lib/holderEmail";
+import { principalHolderEmail } from "../../lib/holderEmail";
+import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { useState, useEffect, useRef } from 'react';
 import { X, Save, Send, Trash2, Loader2, Plus, Trash, ArrowLeft } from 'lucide-react';
 import { Input } from '../Input';
@@ -51,6 +52,7 @@ function isParceiroInvalidoMessage(message: string): boolean {
 }
 
 export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalProps) {
+  const { confirmHolderEmail, emailConfirmationDialog } = useHolderEmailConfirmation();
   const draftHydratedRef = useRef(false);
   const cadastroStateInitializedRef = useRef(false);
   const { updateCadastro, enviarParaERP, deleteCadastro, canDelete, consultarEnderecoCEP, searchEmpresa } = useCadastros();
@@ -793,10 +795,6 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   };
 
   const validateCadastro = (requireArquivo: boolean) => {
-    if (requireArquivo && !cadastroAtual.link_pendencia_id && !validHolderEmail(formData.contatos.find(c => c.tipo === 'email')?.valor || '')) {
-      setError('Informe um e-mail valido do titular antes de concluir.');
-      return false;
-    }
     setError('');
     setSuccess('');
 
@@ -989,7 +987,11 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
         cadastroAtual.adesionista_codigo
       );
 
-      const result = await enviarParaERP(cadastroAtual.id, payload);
+      const confirmedEmail = isLinkPending ? null : await confirmHolderEmail(principalHolderEmail(formData.contatos));
+      if (!isLinkPending && confirmedEmail === null) return;
+      const result = await enviarParaERP(cadastroAtual.id, {
+        ...payload, ...(!isLinkPending ? { titularEmail: confirmedEmail, titularEmailConfirmed: true } : {}),
+      });
       const completion = cadastroSendResult(cadastroAtual.id, result, Boolean(arquivo || cadastroAtual.arquivo_path));
       if (!completion.complete) console.error('[CadastroModal] Conclusao parcial', {
         cadastroId: cadastroAtual.id,
@@ -1063,7 +1065,9 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
         cadastroAtual.adesionista_codigo
       );
 
-      const result = await enviarParaERP(cadastroAtual.id, payload);
+      const confirmedEmail = await confirmHolderEmail(principalHolderEmail(formData.contatos));
+      if (confirmedEmail === null) return;
+      const result = await enviarParaERP(cadastroAtual.id, { ...payload, titularEmail: confirmedEmail, titularEmailConfirmed: true });
       const completion = cadastroSendResult(cadastroAtual.id, result, Boolean(arquivo || cadastroAtual.arquivo_path));
       if (!completion.complete) console.error('[CadastroModal] Conclusao parcial', {
         cadastroId: cadastroAtual.id,
@@ -1262,6 +1266,7 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
 
   return (
     <div className="vm-modal-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4">
+      {emailConfirmationDialog}
       <div className="vm-glass-modal my-8 max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl">
         <div className="vm-glass-modal-bar sticky top-0 flex items-center justify-between border-b p-6">
           <div>

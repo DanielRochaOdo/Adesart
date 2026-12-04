@@ -110,7 +110,9 @@ Regras duplicadas nos clientes devem ser evitadas.
 ## E-mail de conclusao interna (Web, Android e iOS)
 
 - Nova adesao e inclusao de dependentes exigem e-mail valido do titular antes do envio ao ERP.
-- Inclusao envia `titularEmail` fora de `dados`: esse campo pertence ao contrato Adesart, nao ao ERP.
+- Nova adesao e inclusao exibem modal antes da conclusao. Nova adesao preenche com o contato de e-mail marcado como principal (nunca o primeiro da lista); inclusao usa o e-mail do titular informado no formulario. Sem principal, a modal exige informar o endereco. Voltar/cancelar nao envia ao ERP.
+- A modal permite corrigir o endereco e exige clicar em **Confirmar e concluir**. Ambos os fluxos enviam `titularEmail` e `titularEmailConfirmed: true` fora de `dados`; esses campos pertencem ao contrato Adesart e nao sao encaminhados ao ERP.
+- O backend usa exclusivamente o endereco confirmado no snapshot da fila e registra `emailSource=explicit_confirmation`. O worker envia para esse mesmo snapshot.
 - Titular recebe o modelo canonico de boas-vindas, com o vendedor da operacao quando vinculado. O codigo de vendedor `0` representa cadastro sem vendedor: o e-mail permanece personalizado para o titular, sem nome/botao de contato de consultor. Operador e adesionista nao substituem o vendedor. Codigos invalidos ou falhas na consulta de um vendedor informado continuam bloqueando a preparacao com erro observavel. Essa regra fica no backend compartilhado por Web, Android e iOS.
 - PDF chamado **Aceite**, com o texto do template ativo do Link, titular, CPF, empresa,
   beneficiarios, valor mensal e vigencia ERP preservados no snapshot. Omite a pergunta
@@ -118,9 +120,7 @@ Regras duplicadas nos clientes devem ser evitadas.
 - O contrato/arquivo anexado pelo vendedor NAO participa desse e-mail.
 - Por ora, o unico documento anexado nos fluxos internos e o Aceite. O Link publico
   preserva seu envio de coberturas. Contrato assinado segue pendente de decisao do produto.
-- Clientes antigos sem `titularEmail` podem usar apenas um e-mail valido e inequivoco
-  do titular consultado no ERP; origem registrada como `verified_erp_holder_legacy_client`.
-  Campo explicito invalido nunca e substituido. Ausencia/ambiguidade exige atualizar o app.
+- Clientes antigos sem confirmacao explicita recebem `HOLDER_EMAIL_CONFIRMATION_REQUIRED` antes do envio ao ERP, com orientacao para atualizar o app/pagina. Nao ha escolha automatica de contatos locais ou do ERP. O Link publico preserva seu fluxo existente.
 - `contract_delivery_jobs` recebe snapshot imutavel, chave da operacao e estado `awaiting_erp`
   antes da escrita ERP. Esse estado nao e consumido pelo worker.
 - A gravacao canonica da adesao (cadastros) ou da confirmacao da inclusao (api_logs) libera

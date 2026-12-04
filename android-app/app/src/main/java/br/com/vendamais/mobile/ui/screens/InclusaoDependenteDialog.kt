@@ -188,6 +188,7 @@ fun InclusaoDependenteDialog(
     val profile = state.profile
     val isContinuacao = cadastro != null
     val isLinkPending = !cadastro?.linkPendenciaId.isNullOrBlank()
+    val emailConfirmation = rememberHolderEmailConfirmation()
 
     var tipoBusca by rememberSaveable { mutableStateOf(InclusaoBuscaTipo.CODIGO) }
     var valorBusca by rememberSaveable(stateSaver = textFieldValueSaver()) { mutableStateOf(TextFieldValue("")) }
@@ -195,9 +196,7 @@ fun InclusaoDependenteDialog(
     var salvando by rememberSaveable { mutableStateOf(false) }
     var enviando by rememberSaveable { mutableStateOf(false) }
     var titularEmail by rememberSaveable(cadastro?.id) { mutableStateOf(
-        (cadastro?.contatos as? JsonArray)?.mapNotNull { it as? JsonObject }
-            ?.firstOrNull { it["tipo"]?.jsonPrimitive?.contentOrNull == "email" }
-            ?.get("valor")?.jsonPrimitive?.contentOrNull.orEmpty()
+        HolderEmail.principal(cadastro?.contatos)
     ) }
     // O cadastro identifica esta operação mesmo quando a conexão cair.
     var envioCadastroId by rememberSaveable(cadastro?.id) { mutableStateOf(cadastro?.id) }
@@ -765,10 +764,6 @@ fun InclusaoDependenteDialog(
     }
 
     suspend fun enviarDependentes() {
-        if (!isLinkPending && !HolderEmail.valid(titularEmail)) {
-            localError = "Informe um e-mail valido do titular antes de concluir."
-            return
-        }
         val responsavel = responsavelSelecionado ?: run {
             localError = "Selecione um responsavel financeiro."
             return
@@ -807,6 +802,9 @@ fun InclusaoDependenteDialog(
             }
         }
 
+        if (!isLinkPending) {
+            titularEmail = emailConfirmation.confirm(titularEmail) ?: return
+        }
         val adesionista = resolveAdesionista()
         val prePayload = buildCadastroPayload(
             titularEmail = if (isLinkPending) null else titularEmail,
@@ -2086,6 +2084,7 @@ private fun buildErpPayload(
     val mesAnoAtual = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
     return buildJsonObject {
         put("titularEmail", titularEmail.trim())
+        put("titularEmailConfirmed", true)
         put(
             "dados",
             buildJsonObject {

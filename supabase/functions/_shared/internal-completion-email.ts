@@ -9,17 +9,11 @@ export function requireHolderEmail(value: unknown): string {
   return email;
 }
 
-export function resolveInternalHolderEmail(body: any, holder: any): { email: string; source: string } {
-  // Older published clients do not send titularEmail. Resolve only the verified holder's ERP contacts.
-  if (Object.prototype.hasOwnProperty.call(body, 'titularEmail')) {
-    return { email: requireHolderEmail(body.titularEmail), source: 'seller_input' };
+export function resolveInternalHolderEmail(body: any): { email: string; source: string } {
+  if (body?.titularEmailConfirmed !== true) {
+    throw new Error('Confirme o e-mail do titular na janela de confirmacao antes de concluir. Se essa janela nao aparecer, atualize o aplicativo ou a pagina.');
   }
-  const contacts = Array.isArray(holder?.contatos) ? holder.contatos : [];
-  const candidates = [holder?.email, holder?.email1, holder?.email2, holder?.emailPrincipal,
-    ...contacts.map((c: any) => c.valor ?? c.dado ?? c.email)].filter(v => typeof v === 'string' && v.includes('@'));
-  const valid = [...new Set(candidates.map(v => { try { return requireHolderEmail(v); } catch { return null; } }).filter(Boolean))];
-  if (valid.length !== 1) throw new Error('Atualize o aplicativo para informar ou corrigir o e-mail do titular antes de concluir. O ERP nao possui um unico e-mail valido para este titular.');
-  return { email: valid[0] as string, source: 'verified_erp_holder_legacy_client' };
+  return { email: requireHolderEmail(body.titularEmail), source: 'explicit_confirmation' };
 }
 
 export async function internalEmailSeller(supabase: any, sellerCode: number) {

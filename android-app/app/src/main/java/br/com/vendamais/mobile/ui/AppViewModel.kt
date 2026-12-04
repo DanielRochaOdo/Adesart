@@ -1577,6 +1577,7 @@ class AppViewModel(
     fun sendSelectedCadastro(
         cadastroSnapshot: CadastroDetalhe? = null,
         payloadHint: JsonObject? = null,
+        confirmedHolderEmail: String? = null,
     ) {
         if (_uiState.value.sendingCadastro) return
         val session = currentSession
@@ -1957,6 +1958,7 @@ class AppViewModel(
                             ?.trim()
                             ?.takeIf { it.isNotBlank() },
                     flowContext = if (fluxoContinuacaoPendente) "pending_continuation" else "regular_send",
+                    confirmedHolderEmail = confirmedHolderEmail,
                 )
                 Log.i(
                     logTag,
@@ -2011,6 +2013,7 @@ class AppViewModel(
     fun retrySendSelectedCadastroWithVendedor(
         vendedorCodigo: String,
         vendedorNome: String,
+        confirmedHolderEmail: String? = null,
     ) {
         if (_uiState.value.sendingCadastro) return
         val session = currentSession
@@ -2098,6 +2101,7 @@ class AppViewModel(
                         ?.trim()
                         ?.takeIf { it.isNotBlank() },
                     flowContext = "retry_send",
+                    confirmedHolderEmail = confirmedHolderEmail,
                 )
                 detalheAtualizado
             }.onSuccess { resultado ->

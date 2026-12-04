@@ -847,6 +847,7 @@ class CadastroWorkflowRepository(
         nomeMaeHint: String? = null,
         numeroMatriculaHint: String? = null,
         flowContext: String? = null,
+        confirmedHolderEmail: String? = null,
     ): CadastroSendResult {
         return runCatching {
             val cadastroOriginal = cadastroPrefetched ?: fetchCadastroDetalhe(session, cadastroId)
@@ -887,11 +888,6 @@ class CadastroWorkflowRepository(
             }
 
             val baseData = CadastroPayloadBuilder.detailToBaseData(json, cadastro)
-            if (!isLinkPending) {
-                require(HolderEmail.valid(baseData.contatos.firstOrNull { it.tipo == "email" }?.valor.orEmpty())) {
-                    "Informe um e-mail valido do titular antes de concluir."
-                }
-            }
             val dependentes = CadastroPayloadBuilder.detailDependentes(json, cadastro, funcionarioCadastroId ?: 0)
             val payload = CadastroPayloadBuilder.buildErpPayload(
                 cadastro = baseData,
@@ -948,7 +944,8 @@ class CadastroWorkflowRepository(
             )
             // A resposta canonica confirma o envio. Nao buscar um snapshot antigo
             // nem executar uma segunda logica de enqueue depois da confirmacao.
-            enviarParaErp(session, targetCadastroId, payload, !cadastro.arquivoPath.isNullOrBlank())
+            val confirmedPayload = if (isLinkPending) payload else HolderEmail.confirmedPayload(payload, confirmedHolderEmail)
+            enviarParaErp(session, targetCadastroId, confirmedPayload, !cadastro.arquivoPath.isNullOrBlank())
         }.getOrThrow()
     }
 

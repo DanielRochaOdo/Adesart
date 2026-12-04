@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import br.com.vendamais.mobile.data.remote.HolderEmail
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import br.com.vendamais.mobile.domain.cadastro.CadastroOverlayIntent
@@ -125,6 +128,8 @@ fun CadastroOverlayDialogs(
         }
 
         is CadastroOverlayIntent.ParceiroInvalido -> {
+            val emailConfirmation = rememberHolderEmailConfirmation()
+            val scope = rememberCoroutineScope()
             var vendedorCodigo by remember { mutableStateOf("") }
             var vendedorNome by remember { mutableStateOf("") }
             AlertDialog(
@@ -158,10 +163,14 @@ fun CadastroOverlayDialogs(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            viewModel.retrySendSelectedCadastroWithVendedor(
-                                vendedorCodigo = vendedorCodigo,
-                                vendedorNome = vendedorNome,
-                            )
+                            scope.launch {
+                                val email = emailConfirmation.confirm(HolderEmail.principal(state.selectedCadastro?.contatos)) ?: return@launch
+                                viewModel.retrySendSelectedCadastroWithVendedor(
+                                    vendedorCodigo = vendedorCodigo,
+                                    vendedorNome = vendedorNome,
+                                    confirmedHolderEmail = email,
+                                )
+                            }
                         },
                     ) {
                         Text("Reenviar")

@@ -28,11 +28,14 @@ Deno.test('adesao sem vendedor prepara aceite e email sem atribuir consultor ao 
   };
   try {
     const job = await prepareInternalEmail(db, {
-      key: 'adesao:test', owner: 'operator-test', kind: 'adesao', email: 'titular@example.com',
+      key: 'adesao:test', owner: 'operator-test', kind: 'adesao',
+      ...resolveInternalHolderEmail({ titularEmail: 'Confirmado@example.com', titularEmailConfirmed: true, dados: { responsavelFinanceiro: { contatoResponsavelFinanceiro: [{tipo:50,dado:'primeiro@example.com'}] } } }),
+      emailSource: 'explicit_confirmation',
       holderName: 'Titular Teste', holderCpf: '00000000000', companyCode: 42, sellerCode: 0,
       participants: [{ nome: 'Titular Teste', plano: 140, tipo: 1 }],
     });
     if (job !== 'job-test' || !reserved.contract || !reserved.snapshotHash) throw new Error('Reserva incompleta');
+    if (reserved.email !== 'confirmado@example.com' || reserved.emailSource !== 'explicit_confirmation') throw new Error('Destinatario confirmado substituido');
     if (reserved.vendedorNome !== null || reserved.vendedorTelefone !== null) throw new Error('Vendedor indevido');
     const email = welcomeEmail({ ...reserved, hasCoverageAttachments: false });
     if (email.hasContactButton || email.text.includes('Seu consultor:')) throw new Error('Contato indevido');
@@ -94,12 +97,14 @@ Deno.test("aceite: multiplas paginas e data da conclusao preservada", async () =
   if (!rejected) throw new Error("PDF sem confirmacao ERP");
 });
 
-Deno.test('cliente legado usa apenas email unico do titular verificado; campo explicito invalido nunca e substituido', () => {
-  const email = resolveInternalHolderEmail({}, { email: 'Titular@example.com' });
-  if (email.email !== 'titular@example.com' || email.source !== 'verified_erp_holder_legacy_client') throw new Error('origem');
-  for (const [body, holder] of [[{titularEmail:''},{email:'a@b.com'}],[{},{}],[{},{email:'a@b.com',email2:'c@d.com'}]]) {
+Deno.test('email exige confirmacao explicita e nunca e escolhido de contatos ou ERP', () => {
+  const email = resolveInternalHolderEmail({ titularEmail: ' Titular@example.com ', titularEmailConfirmed: true });
+  if (email.email !== 'titular@example.com' || email.source !== 'explicit_confirmation') throw new Error('origem');
+  for (const body of [{titularEmail:'a@b.com'}, {titularEmail:'a@b.com',titularEmailConfirmed:false},
+    {titularEmail:'a@b.com',titularEmailConfirmed:'true'}, {titularEmail:'',titularEmailConfirmed:true},
+    {email:'a@b.com'}, {titularEmailConfirmed:true}, {}]) {
     let rejected = false;
-    try { resolveInternalHolderEmail(body, holder); } catch { rejected = true; }
+    try { resolveInternalHolderEmail(body); } catch { rejected = true; }
     if (!rejected) throw new Error('email ausente, invalido ou ambiguo aceito');
   }
 });

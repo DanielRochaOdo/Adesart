@@ -1,4 +1,5 @@
-import { validHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { principalHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { isPlanHidden } from '../../lib/planVisibility';
 import { X, Loader2, AlertCircle, CheckCircle2, Upload, Plus, Trash2, Save } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
@@ -119,6 +120,7 @@ const isMenorDeIdade = (dataNascimento?: string) => {
 };
 
 export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess }: ContinuarInclusaoDependenteModalProps) {
+  const { confirmHolderEmail, emailConfirmationDialog } = useHolderEmailConfirmation();
   const draftHydratedRef = useRef(false);
   const restoredDraftRef = useRef(false);
   const dependentesRef = useRef<DependenteForm[]>([]);
@@ -177,7 +179,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
 
   const [loading, setLoading] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [titularEmail, setTitularEmail] = useState((Array.isArray(cadastro.contatos) ? cadastro.contatos : []).find((c: any) => c.tipo === 'email')?.valor || '');
+  const [titularEmail, setTitularEmail] = useState(principalHolderEmail(Array.isArray(cadastro.contatos) ? cadastro.contatos : []));
   const [erpCompleted, setErpCompleted] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -1260,14 +1262,17 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         adesionista: codigoAdesionista || 0
       };
 
-      if (!isLinkPending && !validHolderEmail(titularEmail)) throw new Error('Informe um e-mail valido do titular antes de concluir.');
+      const confirmedEmail = isLinkPending ? null : await confirmHolderEmail(titularEmail);
+      if (!isLinkPending && confirmedEmail === null) return;
       if (!isLinkPending) {
-        const contatos = [...(Array.isArray(cadastro.contatos) ? cadastro.contatos : []).filter((c: any) => c.tipo !== 'email'), { tipo: 'email', valor: titularEmail.trim(), principal: true }];
+        setTitularEmail(confirmedEmail!);
+        const contatos = [...(Array.isArray(cadastro.contatos) ? cadastro.contatos : []).filter((c: any) => c.tipo !== 'email'), { tipo: 'email', valor: confirmedEmail, principal: true }];
         const { error: emailError } = await supabase.from('cadastros').update({ contatos }).eq('id', cadastro.id).select('id').single();
         if (emailError) throw emailError;
       }
       const payload = {
-        titularEmail: titularEmail.trim(),
+        titularEmail: confirmedEmail,
+        titularEmailConfirmed: !isLinkPending,
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {
@@ -1585,6 +1590,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
 
   return (
     <div className="vm-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+      {emailConfirmationDialog}
       <div className="vm-glass-modal max-h-[90vh] w-full max-w-6xl overflow-y-auto rounded-3xl">
         <div className="sticky top-0 bg-emerald-600 text-white px-6 py-4 flex items-center justify-between rounded-t-xl z-10">
           <h2 className="text-xl font-bold">Continuar Inclusão de Dependentes</h2>

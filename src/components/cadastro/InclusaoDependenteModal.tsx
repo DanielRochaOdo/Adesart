@@ -1,4 +1,5 @@
-import { validHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { isPlanHidden } from '../../lib/planVisibility';
 import { useState, useEffect, useRef } from 'react';
 import { X, Search, Plus, Trash, Loader2, Save } from 'lucide-react';
@@ -108,6 +109,7 @@ const isMenorDeIdade = (dataNascimento?: string) => {
 };
 
 export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependenteModalProps) {
+  const { confirmHolderEmail, emailConfirmationDialog } = useHolderEmailConfirmation();
   const draftHydratedRef = useRef(false);
   const dependentesRef = useRef<DependenteForm[]>([]);
   const pendingRecoverySignatureRef = useRef('');
@@ -1189,7 +1191,6 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
 
   const handleEnviar = async () => {
     if (erpCompleted) return;
-    if (!validHolderEmail(titularEmail)) { setError('Informe um e-mail valido do titular antes de concluir.'); return; }
     setError('');
     setSuccess('');
     persistInclusaoDraftNow();
@@ -1252,6 +1253,9 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
     setEnviando(true);
 
     try {
+      const confirmedEmail = await confirmHolderEmail(titularEmail);
+      if (confirmedEmail === null) return;
+      setTitularEmail(confirmedEmail);
       const vendedorSelecionado = vendedores.find(v => v.id === selectedVendedor);
       const adesionistaSelecionado = adesionistas.find(a => a.id === selectedAdesionista);
 
@@ -1311,7 +1315,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       };
 
       const payload = {
-        titularEmail: titularEmail.trim(),
+        titularEmail: confirmedEmail,
+        titularEmailConfirmed: true,
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {
@@ -1462,7 +1467,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         const historicoInclusao = {
           status: 'enviado',
           tipo_cadastro: 'inclusao_dependente',
-          contatos: [{ tipo: 'email', valor: titularEmail.trim(), principal: true }],
+          contatos: [{ tipo: 'email', valor: confirmedEmail, principal: true }],
           created_by: profile!.id,
           team_id: profile?.team_id || null,
           responsavel_financeiro_codigo: responsavelSelecionado.codigo,
@@ -1543,6 +1548,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
 
   return (
     <div className="vm-modal-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4">
+      {emailConfirmationDialog}
       <div className="vm-glass-modal my-8 max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl">
         <div className="vm-glass-modal-bar sticky top-0 z-10 flex items-center justify-between border-b p-6">
           <div>

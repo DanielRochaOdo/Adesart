@@ -989,8 +989,8 @@ Deno.serve(async (req: Request) => {
 
     const completionOperationKey = `dependentes:${auth.user.id}:${cadastroId || idempotencyKey}`;
     let resolvedEmail: { email: string; source: string };
-    try { resolvedEmail = resolveInternalHolderEmail(body, regularPreflightBeforeSend.holder); }
-    catch (error) { return jsonResponse({ error: (error as Error).message, code: 'HOLDER_EMAIL_REQUIRED' }, 400); }
+    try { resolvedEmail = resolveInternalHolderEmail(body); }
+    catch (error) { return jsonResponse({ error: (error as Error).message, code: 'HOLDER_EMAIL_CONFIRMATION_REQUIRED' }, 400); }
     completionJobId = await prepareInternalEmail(supabase, {
       key: completionOperationKey, owner: auth.user.id, kind: "inclusao_dependente", email: resolvedEmail.email, emailSource: resolvedEmail.source,
       holderName: String(regularPreflightBeforeSend.holder?.nome || ""),
