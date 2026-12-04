@@ -31,15 +31,17 @@ export const welcomeEmail = (payload: {
   vendedorNome?: string | null;
   vendedorTelefone?: string | null;
   hasCoverageAttachments: boolean;
+  internalCompletion?: boolean;
 }) => {
   const fullName = String(payload.nome || "").trim();
   const firstName = fullName.split(/\s+/)[0] || "associado(a)";
   const sellerName = String(payload.vendedorNome || "").trim();
   const contactUrl = sellerWhatsappUrl(payload.vendedorTelefone);
-  const docsText = payload.hasCoverageAttachments
+  const tutorials = payload.internalCompletion ? TUTORIALS.slice(0, 3) : TUTORIALS;
+  const docsText = payload.internalCompletion ? "documentos anexados durante a adesão" : payload.hasCoverageAttachments
     ? "termo de aceite e cobertura do plano contratado"
     : "termo de aceite da sua adesão";
-  const docsHtml = payload.hasCoverageAttachments
+  const docsHtml = payload.internalCompletion ? "<strong>documentos anexados durante a adesão</strong>" : payload.hasCoverageAttachments
     ? "<strong>termo de aceite</strong> e <strong>cobertura do plano contratado</strong>"
     : "<strong>termo de aceite</strong> da sua adesão";
   const contactHtml = contactUrl
@@ -50,7 +52,7 @@ export const welcomeEmail = (payload: {
     : sellerName
       ? '<p style="margin:12px 0 0;font-size:14px;color:#40594a;">Seu consultor: <strong>' + escapeHtml(sellerName) + '</strong>.</p>'
       : "";
-  const tutorialHtml = TUTORIALS.map(([label, url], index) =>
+  const tutorialHtml = tutorials.map(([label, url], index) =>
     '<tr><td style="padding:11px 0;border-bottom:1px solid #e8efe7;">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
     '<td style="font-size:14px;line-height:21px;color:#294a34;padding-right:12px;"><strong>' +
@@ -67,7 +69,7 @@ export const welcomeEmail = (payload: {
     sellerName ? "Seu consultor: " + sellerName : "",
     contactUrl ? "Entrar em contato com meu consultor: " + contactUrl : "",
     "Tutoriais do App do Associado:",
-    ...TUTORIALS.map(([label, url]) => "- " + label + ": " + url),
+    ...tutorials.map(([label, url]) => "- " + label + ": " + url),
     "Acessar o site: " + SITE_URL,
     "Baixar o aplicativo: " + APP_DOWNLOAD_URL,
     "Conte sempre com a gente. Equipe Odontoart.",

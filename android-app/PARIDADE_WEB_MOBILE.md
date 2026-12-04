@@ -132,7 +132,7 @@ Ambos os fluxos exibem modal com o e-mail principal, permitindo corrigir e confi
 Nova adesao nunca seleciona o primeiro contato no lugar do principal. Inclusao usa o endereco do titular informado no formulario.
 Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. Clientes antigos sem confirmacao sao bloqueados com orientacao de atualizacao. O backend prepara
 uma unica entrega por operacao e libera o envio somente ao persistir confirmacao ERP.
-PDF automatico "Aceite" nao representa assinatura do titular; anexo do vendedor fica excluido.
-Somente o aceite e anexado nos fluxos internos por ora. `welcomeDelivery` distingue fila/erro de entrega
+Aceite digital removido dos dois fluxos internos: enviam os documentos anexados pelo vendedor. Inclusao envia `emailDocuments` com os arquivos da operacao; nova adesao usa o arquivo persistido. Backend copia e verifica os arquivos antes do ERP para sobreviver a limpeza temporaria. E-mail interno omite o tutorial 04 de cartao de credito; Link publico inalterado.
+`welcomeDelivery` distingue fila/erro de entrega
 sem transformar uma adesao concluida em falha de cadastro. Shared/iOS nao possuem SMTP,
 geracao de PDF nem regras locais de cobertura. Contrato detalhado em `contracts/business-rules/cadastro.md`.

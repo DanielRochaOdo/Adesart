@@ -1,5 +1,4 @@
-import { internalAceitePdf } from "../_shared/internal-aceite-pdf.ts";
-import { prepareInternalContract } from '../_shared/internal-contract.ts';
+import { loadInternalEmailDocuments } from "../_shared/internal-email-documents.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import nodemailer from "npm:nodemailer@6.9.16";
 import { Buffer } from "node:buffer";
@@ -120,34 +119,6 @@ const loadCoverageAttachments = async (supabase: any, payload: any) => {
   return attachments;
 };
 
-const prepareInternalDocument = async (supabase: any, job: any) => {
-  if (!job.payload?.internalCompletion || job.payload.storagePath) return job.payload;
-  if (!job.payload.contract) {
-    // Upgrade only the first release's unfinished jobs from their persisted ERP snapshot.
-    if (!String(job.operation_key).startsWith('adesao:')) throw new Error('LEGACY_CONTRACT_MANUAL_REVIEW_REQUIRED');
-    const { data: cadastro, error } = await supabase.from('cadastros')
-      .select('cpf,empresa_raw,payload_erp,status,erp_response').eq('id', job.operation_key.slice(7)).single();
-    if (error || cadastro?.status !== 'enviado' || cadastro?.erp_response?.success !== true) throw new Error('LEGACY_CONTRACT_SOURCE_UNAVAILABLE');
-    const savedCompany = cadastro.empresa_raw?.raw || cadastro.empresa_raw;
-    if (!savedCompany?.Vigencia) throw new Error('LEGACY_CONTRACT_DURATION_UNAVAILABLE');
-    const participants = cadastro.payload_erp?.dados?.dependente;
-    if (!Array.isArray(participants) || JSON.stringify(participants.map((p: any) => ({ nome: String(p.nome || ''), plano: Number(p.plano) }))) !== JSON.stringify(job.payload.participants)) throw new Error('LEGACY_CONTRACT_PARTICIPANTS_MISMATCH');
-    job.payload = { ...job.payload, contract: await prepareInternalContract(supabase, {
-      holderCpf: cadastro.cpf, companyCode: job.payload.companyCode, kind: job.payload.kind, participants, savedCompany,
-    }), contractSource: 'persisted_cadastro_upgrade' };
-  }
-  const bytes = await internalAceitePdf(job.payload, job.id);
-  const storagePath = `internal/${job.id}/aceite.pdf`;
-  const { error } = await supabase.storage.from("contracts").upload(storagePath, bytes, { contentType: "application/pdf", upsert: true });
-  if (error) throw new Error(`ACEITE_STORAGE_FAILED:${error.message}`);
-  const payload = { ...job.payload, storagePath, pdfHash: await sha256(bytes),
-    coverageFiles: [] }; // Internal flows: only Aceite is approved for attachment for now.
-  const { data: saved, error: saveError } = await supabase.from("contract_delivery_jobs").update({ payload })
-    .eq("id", job.id).eq("processing_token", job.processing_token).select("id").single();
-  if (saveError || !saved) throw new Error(`ACEITE_SNAPSHOT_SAVE_FAILED:${saveError?.message || "lease lost"}`);
-  return payload;
-};
-
 const sendEmail = async (supabase: any, payload: any, jobId: string) => {
   const username = Deno.env.get("SMTP_USERNAME") || Deno.env.get("SMTP_USER") || "";
   const password = Deno.env.get("SMTP_PASSWORD") || Deno.env.get("SMTP_PASS") || "";
@@ -159,14 +130,17 @@ const sendEmail = async (supabase: any, payload: any, jobId: string) => {
   if (!username || !password || !from) throw new Error("SMTP_SECRETS_NOT_CONFIGURED");
   if (!recipient) throw new Error("EMAIL_RECIPIENT_MISSING");
 
-  const bytes = await downloadContract(supabase, payload);
-  const coverageAttachments = await loadCoverageAttachments(supabase, payload);
+  const documents = payload.internalCompletion
+    ? await loadInternalEmailDocuments(supabase, payload)
+    : [{ filename: String(payload.fileName || "Contrato-Odontoart.pdf"), content: await downloadContract(supabase, payload), contentType: "application/pdf" }];
+  const coverageAttachments = payload.internalCompletion ? [] : await loadCoverageAttachments(supabase, payload);
   const hasCoverageAttachments = coverageAttachments.length > 0;
   const welcome = welcomeEmail({
     nome: String(payload.nome || ""),
     vendedorNome: payload.vendedorNome,
     vendedorTelefone: payload.vendedorTelefone,
     hasCoverageAttachments,
+    internalCompletion: payload.internalCompletion === true,
   });
   const transporter = nodemailer.createTransport({
     host: smtpHost,
@@ -183,11 +157,7 @@ const sendEmail = async (supabase: any, payload: any, jobId: string) => {
     messageId: `<contrato-${jobId}@${host}>`,
     text: welcome.text,
     html: welcome.html,
-    attachments: [{
-      filename: String(payload.fileName || "Contrato-Odontoart.pdf"),
-      content: Buffer.from(bytes),
-      contentType: "application/pdf",
-    }, ...coverageAttachments, {
+    attachments: [...documents.map(document => ({ ...document, content: Buffer.from(document.content) })), ...coverageAttachments, {
       filename: "Odontoart-logo.png",
       content: Buffer.from(WELCOME_EMAIL_LOGO_BASE64, "base64"),
       contentType: "image/png",
@@ -428,7 +398,6 @@ Deno.serve(async (req: Request) => {
     const results: Array<Record<string, unknown>> = [];
     for (const job of jobs || []) {
       try {
-        job.payload = await prepareInternalDocument(supabase, job);
         const response = job.channel === "email"
           ? await sendEmail(supabase, job.payload, job.id)
           : await sendErpDocument(supabase, job.payload);

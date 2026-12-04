@@ -2085,6 +2085,14 @@ private fun buildErpPayload(
     return buildJsonObject {
         put("titularEmail", titularEmail.trim())
         put("titularEmailConfirmed", true)
+        put("emailDocuments", buildJsonArray {
+            dependentes.forEach { dep ->
+                dep.arquivo?.let { file -> add(buildJsonObject {
+                    put("path", file.path)
+                    put("name", file.nome)
+                }) }
+            }
+        })
         put(
             "dados",
             buildJsonObject {

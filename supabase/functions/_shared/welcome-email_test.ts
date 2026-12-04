@@ -1,6 +1,19 @@
 import { APP_DOWNLOAD_URL, sellerWhatsappUrl, welcomeEmail } from "./welcome-email.ts";
 import { WELCOME_EMAIL_LOGO_BASE64, WELCOME_EMAIL_LOGO_CONTENT_ID } from "./welcome-email-logo.ts";
 
+Deno.test('fluxo interno usa documentos anexados e tres tutoriais; Link preserva aceite e cartao', () => {
+  const internal = welcomeEmail({nome:'Titular Teste',hasCoverageAttachments:false,internalCompletion:true});
+  const publicLink = welcomeEmail({nome:'Titular Teste',hasCoverageAttachments:true});
+  for (const text of [internal.text,internal.html]) {
+    if (/termo de aceite|cartão de crédito|Atualizar-Dados-do-Cartao/i.test(text)) throw new Error('Conteudo indevido no fluxo interno');
+    if (!text.includes('documentos anexados durante a adesão')) throw new Error('Documentos nao descritos');
+  }
+  if (internal.html.includes('<strong>04</strong>') || !internal.html.includes('<strong>03</strong>')) throw new Error('Numeracao incorreta');
+  for (const text of [publicLink.text,publicLink.html]) {
+    if (!text.includes('termo de aceite') || !text.includes('Atualizar-Dados-do-Cartao')) throw new Error('Link publico alterado');
+  }
+});
+
 Deno.test("e-mail de boas-vindas: vincula o WhatsApp do vendedor de origem", () => {
   const result = welcomeEmail({
     nome: "AGNALDO SOUZA SILVA",

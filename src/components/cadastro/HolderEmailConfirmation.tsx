@@ -19,7 +19,7 @@ function HolderEmailConfirmation({ initialEmail, onFinish }: {
         onFinish(email.trim().toLowerCase());
       }}>
         <h2 id="confirm-holder-email-title" className="text-xl font-semibold">Confirmar e-mail do titular</h2>
-        <p className="my-4 text-sm">As boas-vindas e o aceite serão enviados somente para o endereço confirmado abaixo. Confira o e-mail principal e corrija se necessário.</p>
+        <p className="my-4 text-sm">As boas-vindas e os documentos anexados na adesão serão enviados somente para o endereço confirmado abaixo. Confira o e-mail principal e corrija se necessário.</p>
         <label htmlFor="confirmed-holder-email" className="block text-sm font-medium">E-mail do titular</label>
         <input id="confirmed-holder-email" type="email" required autoFocus autoComplete="email"
           value={email} onChange={event => { setEmail(event.target.value); setError(''); }}

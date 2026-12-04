@@ -114,12 +114,10 @@ Regras duplicadas nos clientes devem ser evitadas.
 - A modal permite corrigir o endereco e exige clicar em **Confirmar e concluir**. Ambos os fluxos enviam `titularEmail` e `titularEmailConfirmed: true` fora de `dados`; esses campos pertencem ao contrato Adesart e nao sao encaminhados ao ERP.
 - O backend usa exclusivamente o endereco confirmado no snapshot da fila e registra `emailSource=explicit_confirmation`. O worker envia para esse mesmo snapshot.
 - Titular recebe o modelo canonico de boas-vindas, com o vendedor da operacao quando vinculado. O codigo de vendedor `0` representa cadastro sem vendedor: o e-mail permanece personalizado para o titular, sem nome/botao de contato de consultor. Operador e adesionista nao substituem o vendedor. Codigos invalidos ou falhas na consulta de um vendedor informado continuam bloqueando a preparacao com erro observavel. Essa regra fica no backend compartilhado por Web, Android e iOS.
-- PDF chamado **Aceite**, com o texto do template ativo do Link, titular, CPF, empresa,
-  beneficiarios, valor mensal e vigencia ERP preservados no snapshot. Omite a pergunta
-  interativa final e o rodape de aceite eletronico nos fluxos internos.
-- O contrato/arquivo anexado pelo vendedor NAO participa desse e-mail.
-- Por ora, o unico documento anexado nos fluxos internos e o Aceite. O Link publico
-  preserva seu envio de coberturas. Contrato assinado segue pendente de decisao do produto.
+- Nao existe geracao de aceite digital nos fluxos internos. O e-mail envia os arquivos anexados durante a operacao (PDF, JPG ou PNG), incluindo o contrato assinado quando esse for o arquivo anexado. Sem PDF de cobertura. O Link publico preserva seu aceite, cobertura e os quatro tutoriais.
+- O e-mail interno descreve os documentos anexados e mostra apenas os tres primeiros tutoriais; remove o item 04 de atualizacao do cartao de credito tanto no HTML quanto no texto simples.
+- Nova adesao usa o arquivo persistido no cadastro. Inclusao envia `emailDocuments: [{path,name}]` fora de `dados`, para os anexos dos dependentes dessa operacao. O backend le os arquivos com as permissoes do operador e guarda copias com hash em `contracts/internal-documents/` antes de chamar o ERP. Nao encaminha essa lista ao ERP.
+- Anexo obrigatorio para preparar esse envio: arquivos ausentes/inacessiveis bloqueiam antes do ERP com erro explicito. Limites: PDF/JPG/PNG, 5 MB por arquivo e 15 MB por e-mail. Caminhos repetidos nao duplicam anexos.
 - Clientes antigos sem confirmacao explicita recebem `HOLDER_EMAIL_CONFIRMATION_REQUIRED` antes do envio ao ERP, com orientacao para atualizar o app/pagina. Nao ha escolha automatica de contatos locais ou do ERP. O Link publico preserva seu fluxo existente.
 - `contract_delivery_jobs` recebe snapshot imutavel, chave da operacao e estado `awaiting_erp`
   antes da escrita ERP. Esse estado nao e consumido pelo worker.
@@ -130,8 +128,7 @@ Regras duplicadas nos clientes devem ser evitadas.
   exige verificacao; timeout de ERP mantem `awaiting_erp`, sem disparo nem reenvio automatico.
 - `welcomeDelivery` informa `queued`, `jobId`, `status` ou `error`. Falha de e-mail nao desfaz
   conclusao ERP e nunca autoriza repetir o cadastro. Clientes exibem essa distincao.
-- Worker gera o PDF, salva em `contracts/internal/<jobId>/aceite.pdf`, persiste hash e anexos,
-  envia pelo mesmo SMTP e usa os retries/lease existentes. Confirmacao da fila exige a mesma lease.
+- Worker envia os bytes originais das copias, verifica o hash e usa os retries/lease existentes. A limpeza dos arquivos temporarios pelo fluxo ERP nao afeta o e-mail. Confirmacao da fila exige a mesma lease.
 - SMTP nao oferece garantia absoluta de exatamente uma entrega em caso de perda de confirmacao
   depois da aceitacao da mensagem. O Message-ID e estavel por job; nao criar jobs duplicados.
 - Reprocessamento administrativo explicito, service_role: `retry_internal_completion_email(job_id)`
@@ -144,9 +141,7 @@ Regras duplicadas nos clientes devem ser evitadas.
   exclusiva e substitui o dispatcher que dependia de app.settings ausentes. Gateway JWT
   desabilitado apenas no worker; o handler exige service_role ou token privado. Cron a cada
   dois minutos; erros SQL e resultados HTTP permanecem observaveis em cron/pg_net.
-- Jobs da primeira publicacao sem contrato sao enriquecidos apenas a partir de cadastro
-  confirmado, payload ERP e catalogo salvos, com correspondencia exata dos participantes.
-  Origem `persisted_cadastro_upgrade`; dados ausentes/divergentes impedem envio e geram erro.
+- Jobs internos antigos sem snapshot de documentos enviados pelo vendedor exigem revisao explicita; nao geram nem enviam aceite automatico como substituto. Entregas ja enviadas nao sao alteradas ou reenviadas.
 
 ### Desenvolvimento local
 
@@ -166,23 +161,4 @@ Esse experimento Web tem entrada e configuração Vite próprias em `simulation/
 não carrega as variáveis `.env`, não importa o cliente Supabase e não chama APIs.
 A política CSP permite conexões apenas com o próprio servidor local.
 
-O formulário exercita a validação compartilhada do e-mail, a geração canônica do
-aceite e o template canônico de boas-vindas. Oferece cenários de sucesso, falha do
-ERP e falha de e-mail após conclusão. Após confirmação simulada, bloqueia novo
-envio até clicar em Novo teste. Os dados ficam em memória e somem ao recarregar.
-O aceite baixado tem identificação SIMULACAO e nome Aceite-SIMULACAO.pdf.
-Seu texto vem diretamente do contrato-base da migration do Link, preenchido
-com CPF, empresa, beneficiários, valor mensal e vigência fictícios editáveis.
-Reutiliza a interpolação de campos, a regra de vigência e o renderizador PDF
-do Link. Na conclusão interna, o PDF omite a pergunta interativa
-"Sr(a). ..., confirma?" e o rodapé de aceite eletrônico; preserva as cláusulas.
-O contrato assinado anexado pelo vendedor continua fora do e-mail, aguardando
-decisão explícita sobre sua inclusão.
-Modelos personalizados ativos no banco não são consultados nesta simulação.
-
-Não há login, persistência, envio SMTP ou cadastro no ERP. O simulador não testa
-as telas completas, seleção/anexação de cobertura, migrations, triggers, fila,
-retry ou integrações; esses pontos continuam dependentes de ambiente isolado.
-Android/iOS não são alterados por este experimento local. A interpolação e o
-renderizador PDF do Link foram extraídos para módulos compartilhados, sem
-alterar as cláusulas ou a indicação de aceite eletrônico no fluxo público.
+O formulario exercita a confirmacao do destinatario, o anexo original e o template interno de boas-vindas com tres tutoriais. Aceita um arquivo ficticio local, sem upload ou alteracao dos bytes. Nao gera aceite digital. Permite simular sucesso, falha ERP e falha de e-mail. Nao ha login, persistencia, SMTP ou cadastro ERP; a fila, os retries e a integridade dos snapshots sao cobertos pelos testes Deno/PGlite.

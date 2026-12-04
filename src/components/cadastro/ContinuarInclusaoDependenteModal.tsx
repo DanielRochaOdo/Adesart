@@ -1273,6 +1273,10 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       const payload = {
         titularEmail: confirmedEmail,
         titularEmailConfirmed: !isLinkPending,
+        emailDocuments: dependentesAtuais.map((dep, index) => ({
+          path: dep.arquivo?.path || (index === 0 ? cadastro.arquivo_path : ''),
+          name: dep.arquivo?.nome || (index === 0 ? cadastro.arquivo_nome : ''),
+        })),
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {

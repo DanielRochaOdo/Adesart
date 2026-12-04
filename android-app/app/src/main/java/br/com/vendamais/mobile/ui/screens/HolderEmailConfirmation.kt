@@ -47,7 +47,7 @@ fun rememberHolderEmailConfirmation(): HolderEmailConfirmationState {
             title = { Text("Confirmar e-mail do titular") },
             text = {
                 Column {
-                    Text("As boas-vindas e o aceite serão enviados somente para este endereço. Confira o e-mail principal e corrija se necessário.")
+                    Text("As boas-vindas e os documentos anexados na adesão serão enviados somente para este endereço. Confira o e-mail principal e corrija se necessário.")
                     OutlinedTextField(
                         value = email, onValueChange = { email = it },
                         label = { Text("E-mail do titular") }, singleLine = true,

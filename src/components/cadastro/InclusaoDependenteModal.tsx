@@ -1317,6 +1317,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       const payload = {
         titularEmail: confirmedEmail,
         titularEmailConfirmed: true,
+        emailDocuments: dependentesSalvos.map(dep => ({ path: dep.arquivo!.path, name: dep.arquivo!.nome })),
         dados: {
           parceiro: parceiroObj,
           responsavelFinanceiro: {

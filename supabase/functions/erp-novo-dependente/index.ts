@@ -1,4 +1,5 @@
 import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
+import { requestStorageClient } from '../_shared/internal-email-documents.ts';
 import { loadCadastroRules, isBlockedByCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, selectErpMemberCandidates, isActiveTitularForInclusion, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
@@ -997,6 +998,8 @@ Deno.serve(async (req: Request) => {
       holderCpf: regularPreflightBeforeSend.holderCpf,
       companyCode: Number(regularPreflightBeforeSend.holder?.codigoDaEmpresa),
       sellerCode: Number(body.dados.parceiro.codigo), participants: requestedDependents,
+      documents: body.emailDocuments,
+      sourceClient: requestStorageClient(req),
     });
 
     const response = await fetch(ERP_URL, {
@@ -1104,6 +1107,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(responseBody, ok ? 200 : Math.max(response.status, 400));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith('EMAIL_DOCUMENT_')) return jsonResponse({ error: message, code: 'EMAIL_DOCUMENT_ERROR' }, 400);
     if (completionJobId) await recordEmailErpFailure(supabase, completionJobId, message);
     console.error("[erp-novo-dependente]", error);
 

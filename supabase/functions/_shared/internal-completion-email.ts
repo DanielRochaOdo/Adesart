@@ -1,5 +1,5 @@
 import { sha256, stableStringify } from "./public-flow.ts";
-import { prepareInternalContract, renderInternalContract } from './internal-contract.ts';
+import { snapshotEmailDocuments, type UploadedEmailDocument } from './internal-email-documents.ts';
 
 export function requireHolderEmail(value: unknown): string {
   const email = String(value ?? "").trim().toLowerCase();
@@ -31,23 +31,23 @@ export async function prepareInternalEmail(supabase: any, input: {
   key: string; owner: string; kind: "adesao" | "inclusao_dependente";
   email: string; holderName: string; companyCode: number; sellerCode: number;
   participants: any[]; holderCpf: string; emailSource?: string;
+  documents: UploadedEmailDocument[]; sourceClient: any;
 }) {
   if (!input.key || !input.holderName.trim() || !input.companyCode || !input.participants.length || input.participants.some(p => !String(p.nome || "").trim() || !Number.isInteger(Number(p.plano)) || Number(p.plano) <= 0)) {
     throw new Error("INTERNAL_EMAIL_SNAPSHOT_INCOMPLETE");
   }
   const seller = await internalEmailSeller(supabase, input.sellerCode);
-  const contract = await prepareInternalContract(supabase, input);
+  const documents = await snapshotEmailDocuments(supabase, input.sourceClient, input.key, input.documents);
   const snapshot = {
     kind: input.kind, email: requireHolderEmail(input.email), nome: input.holderName.trim(),
     companyCode: input.companyCode, vendedorNome: seller.name, vendedorTelefone: seller.telefone,
-    operatorId: input.owner, contract, emailSource: input.emailSource || 'seller_input',
+    operatorId: input.owner, documents, documentMode: 'uploaded', emailSource: input.emailSource || 'seller_input',
     participants: input.participants.map((p: any) => ({ nome: String(p.nome || ""), plano: Number(p.plano) })),
   };
-  renderInternalContract({ ...snapshot, completedAt: new Date().toISOString() });
   const snapshotHash = await sha256(stableStringify(snapshot));
   const { data, error: reserveError } = await supabase.rpc("prepare_internal_completion_email", {
     p_key: input.key, p_owner: input.owner,
-    p_payload: { ...snapshot, snapshotHash, internalCompletion: true, fileName: "Aceite-Odontoart.pdf" },
+    p_payload: { ...snapshot, snapshotHash, internalCompletion: true, coverageFiles: [] },
   });
   if (reserveError) throw new Error(`INTERNAL_EMAIL_PREPARE_FAILED:${reserveError.message}`);
   return String(data);
