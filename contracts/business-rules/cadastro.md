@@ -111,7 +111,7 @@ Regras duplicadas nos clientes devem ser evitadas.
 
 - Nova adesao e inclusao de dependentes exigem e-mail valido do titular antes do envio ao ERP.
 - Inclusao envia `titularEmail` fora de `dados`: esse campo pertence ao contrato Adesart, nao ao ERP.
-- Titular recebe o modelo canonico de boas-vindas, com o vendedor da operacao.
+- Titular recebe o modelo canonico de boas-vindas, com o vendedor da operacao quando vinculado. O codigo de vendedor `0` representa cadastro sem vendedor: o e-mail permanece personalizado para o titular, sem nome/botao de contato de consultor. Operador e adesionista nao substituem o vendedor. Codigos invalidos ou falhas na consulta de um vendedor informado continuam bloqueando a preparacao com erro observavel. Essa regra fica no backend compartilhado por Web, Android e iOS.
 - PDF chamado **Aceite**, com o texto do template ativo do Link, titular, CPF, empresa,
   beneficiarios, valor mensal e vigencia ERP preservados no snapshot. Omite a pergunta
   interativa final e o rodape de aceite eletronico nos fluxos internos.

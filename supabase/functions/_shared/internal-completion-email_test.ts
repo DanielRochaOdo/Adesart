@@ -1,7 +1,72 @@
-import { requireHolderEmail, resolveInternalHolderEmail } from "./internal-completion-email.ts";
+import { requireHolderEmail, resolveInternalHolderEmail, internalEmailSeller, prepareInternalEmail } from "./internal-completion-email.ts";
+import { welcomeEmail } from './welcome-email.ts';
 import { renderInternalContract } from './internal-contract.ts';
 import { internalAceitePdf } from "./internal-aceite-pdf.ts";
 import { PDFDocument } from "npm:pdf-lib@1.17.1";
+
+Deno.test('adesao sem vendedor prepara aceite e email sem atribuir consultor ao adesionista', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalToken = Deno.env.get('ERP_TOKEN');
+  Deno.env.set('ERP_TOKEN', 'test-only');
+  let reserved: any;
+  globalThis.fetch = (() => Promise.resolve(Response.json({ dados: [{
+    Vigencia: 12, NomeFantazia: 'Empresa teste',
+    PrecoPlano: [{ Plano: 140, ValorTitular: 30, ValorDependente: 20 }],
+  }] }))) as typeof fetch;
+  const db = {
+    from(table: string) {
+      if (table !== 'contract_templates') throw new Error('Nao deve procurar vendedor zero');
+      return { select: () => ({ eq: () => ({ in: () => Promise.resolve({ data: [
+        { id: 'template', plan_code: 0, version: 1, body_text: 'Eu, {{NOME_RF}}, pelo período de {{PERIODO_CONTRATO}}.' },
+      ], error: null }) }) }) };
+    },
+    rpc(name: string, args: any) {
+      if (name !== 'prepare_internal_completion_email') throw new Error('RPC inesperada');
+      reserved = args.p_payload;
+      return Promise.resolve({ data: 'job-test', error: null });
+    },
+  };
+  try {
+    const job = await prepareInternalEmail(db, {
+      key: 'adesao:test', owner: 'operator-test', kind: 'adesao', email: 'titular@example.com',
+      holderName: 'Titular Teste', holderCpf: '00000000000', companyCode: 42, sellerCode: 0,
+      participants: [{ nome: 'Titular Teste', plano: 140, tipo: 1 }],
+    });
+    if (job !== 'job-test' || !reserved.contract || !reserved.snapshotHash) throw new Error('Reserva incompleta');
+    if (reserved.vendedorNome !== null || reserved.vendedorTelefone !== null) throw new Error('Vendedor indevido');
+    const email = welcomeEmail({ ...reserved, hasCoverageAttachments: false });
+    if (email.hasContactButton || email.text.includes('Seu consultor:')) throw new Error('Contato indevido');
+    if (!email.text.includes('Titular')) throw new Error('Personalizacao ausente');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) Deno.env.delete('ERP_TOKEN');
+    else Deno.env.set('ERP_TOKEN', originalToken);
+  }
+});
+
+Deno.test('vendedor informado exige perfil valido e falhas de consulta nao sao omitidas', async () => {
+  for (const value of [-1, NaN, 1.5]) {
+    let rejected = false;
+    try { await internalEmailSeller({}, value); } catch { rejected = true; }
+    if (!rejected) throw new Error('Codigo invalido aceito');
+  }
+  for (const result of [
+    { data: null, error: { message: 'database unavailable' } },
+    { data: { name: '' }, error: null },
+    { data: { name: 'Vendedor Teste', telefone: '85999999999' }, error: null },
+  ]) {
+    const db = { from: () => ({ select: () => ({ eq: (_key: string, code: string) => {
+      if (code !== '123') throw new Error('Codigo substituido');
+      return { eq: () => ({ single: () => Promise.resolve(result) }) };
+    } }) }) };
+    let rejected = false;
+    try {
+      const seller = await internalEmailSeller(db, 123);
+      if (seller.name !== 'Vendedor Teste') throw new Error('Vendedor incorreto');
+    } catch { rejected = true; }
+    if (rejected !== Boolean(result.error || !result.data?.name)) throw new Error('Validacao divergente');
+  }
+});
 
 Deno.test("titular: email vazio, invalido ou multiplo bloqueia conclusao", () => {
   for (const value of [null, "", "sem-email", "a@b", "a@b.com,c@d.com", "a @b.com"]) {

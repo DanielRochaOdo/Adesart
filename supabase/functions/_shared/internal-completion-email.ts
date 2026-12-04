@@ -22,17 +22,26 @@ export function resolveInternalHolderEmail(body: any, holder: any): { email: str
   return { email: valid[0] as string, source: 'verified_erp_holder_legacy_client' };
 }
 
+export async function internalEmailSeller(supabase: any, sellerCode: number) {
+  if (!Number.isInteger(sellerCode) || sellerCode < 0) throw new Error('INTERNAL_EMAIL_SELLER_CODE_INVALID');
+  // The canonical cadastro payload uses zero for an operation with no assigned seller.
+  // Do not substitute the operator or adesionista for the commercial seller.
+  if (sellerCode === 0) return { name: null, telefone: null };
+  const { data: seller, error } = await supabase.from("profiles")
+    .select("name,telefone").eq("external_id", String(sellerCode)).eq("role", "VENDEDOR").single();
+  if (error || !seller?.name?.trim()) throw new Error(`INTERNAL_EMAIL_SELLER_UNAVAILABLE:${error?.message || sellerCode}`);
+  return seller;
+}
+
 export async function prepareInternalEmail(supabase: any, input: {
   key: string; owner: string; kind: "adesao" | "inclusao_dependente";
   email: string; holderName: string; companyCode: number; sellerCode: number;
   participants: any[]; holderCpf: string; emailSource?: string;
 }) {
-  if (!input.key || !input.holderName.trim() || !input.companyCode || !input.sellerCode || !input.participants.length || input.participants.some(p => !String(p.nome || "").trim() || !Number.isInteger(Number(p.plano)) || Number(p.plano) <= 0)) {
+  if (!input.key || !input.holderName.trim() || !input.companyCode || !input.participants.length || input.participants.some(p => !String(p.nome || "").trim() || !Number.isInteger(Number(p.plano)) || Number(p.plano) <= 0)) {
     throw new Error("INTERNAL_EMAIL_SNAPSHOT_INCOMPLETE");
   }
-  const { data: seller, error } = await supabase.from("profiles")
-    .select("name,telefone").eq("external_id", String(input.sellerCode)).eq("role", "VENDEDOR").single();
-  if (error || !seller?.name?.trim()) throw new Error(`INTERNAL_EMAIL_SELLER_UNAVAILABLE:${error?.message || input.sellerCode}`);
+  const seller = await internalEmailSeller(supabase, input.sellerCode);
   const contract = await prepareInternalContract(supabase, input);
   const snapshot = {
     kind: input.kind, email: requireHolderEmail(input.email), nome: input.holderName.trim(),
