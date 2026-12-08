@@ -35,6 +35,32 @@ Web e Android devem usar a mesma classificação.
 - `erp-novo-usuario2` continua sendo a autoridade para concluir a adesão e persistir
   seus metadados; a correção de transporte não altera essa transação.
 
+## Elegibilidade para nova adesão e recadastro
+
+- A configuração canônica é `cadastro_config`, registro `id=1`, lida pelo backend
+  a cada consulta e novamente antes do envio. Não usar listas fixas nos clientes.
+- Um vínculo do CPF impede nova adesão somente quando `codigoSituacao` pertence a
+  `situacoes_que_barram` **e** `codigoPlano` não pertence a `planos_validos`.
+  Isso também vale para situação ATIVO, tanto para titulares quanto dependentes.
+- Com situações `[1,4,6]` e planos `[4,11,3,26]`, o plano 3 (Particular) ativo
+  permite recadastro. Remover o plano 3 da configuração faz esse vínculo bloquear.
+  Outro vínculo impeditivo do mesmo CPF mantém o bloqueio; vínculos de outros CPFs
+  não participam da decisão. Uma lista vazia não deve ser substituída por padrões.
+- `erp-check-associado`, `erp-novo-usuario2` (incluindo pendências do Link) e
+  `cadastro-public-submit` usam a mesma decisão de `_shared/cadastro-rules.ts`.
+  Web e Android consomem `shouldBlock`/`blockReason` na consulta e a rejeição
+  estruturada no envio; iOS consome o Web canônico via WKWebView.
+- Bloqueio por vínculo ativo usa `CPF_ACTIVE_IN_ERP`; demais situações impeditivas
+  usam `CPF_BLOCKED_BY_CADASTRO_CONFIG`, sem afirmar que o CPF está ativo.
+- Elegibilidade para recadastro não comprova criação no ERP. Na reconciliação do
+  envio interno, vínculo ativo anterior na empresa de destino continua sendo
+  identificado mesmo se o plano permitir recadastro. Vínculo de outra empresa
+  ou de dependente não pode confirmar a nova adesão de titular.
+- `planos_ocultos` controla novas seleções de plano, sem bloquear por si só o plano
+  histórico do titular; `codigos_empresa_invalidos` controla a empresa de destino.
+- O roteamento do Link para inclusão de dependentes continua exigindo titular
+  ativo na empresa do próprio Link. Essa decisão é distinta de nova adesão.
+
 ## Dependente ativo
 
 O cliente Android não pode transformar uma mensagem textual como

@@ -1,4 +1,4 @@
-import { loadCadastroRules, evaluateNewAdhesionEligibility } from "../_shared/cadastro-rules.ts";
+import { loadCadastroRules, evaluateNewAdhesionEligibility, newAdhesionBlockResponse } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   corsHeaders,
@@ -56,11 +56,9 @@ Deno.serve(async (req: Request) => {
 
     const eligibility = evaluateNewAdhesionEligibility(records, cpf, rules);
     shouldBlock = eligibility.blocked;
-    if (eligibility.matched) {
+    if (eligibility.matched && eligibility.reason) {
       const { associado, dep } = eligibility.matched;
-      blockReason = eligibility.reason === "ACTIVE_IN_ERP"
-        ? "Este CPF ja possui vinculo ativo no ERP e nao pode realizar outra adesao."
-        : `Associado ja cadastrado na empresa ${associado?.nomeFantasiaDaEmpresa || "informada"} em situacao que nao permite recadastro`;
+      blockReason = newAdhesionBlockResponse(eligibility.reason).error;
       summary = {
         empresa: associado?.codigoDaEmpresa ?? null,
         codigo: associado?.codigo ?? null,

@@ -42,6 +42,16 @@ Essas diferenças não podem mudar a decisão de negócio.
 - upload/fila de documentos;
 - permissões por perfil.
 
+Na nova adesão, a situação e o plano são avaliados juntos pelo backend canônico:
+situação em `situacoes_que_barram` e plano fora de `planos_validos` bloqueiam.
+O plano 3 ativo permite recadastro enquanto configurado como válido. Web e Android
+consomem `erp-check-associado` e `erp-novo-usuario2`; iOS usa o Web canônico pelo
+shell compartilhado. Nenhum cliente deve bloquear só porque há vínculo ATIVO.
+Os textos de Configurações > Geral descrevem essa mesma regra nos três clientes.
+Os testes em `supabase/functions/_shared/cadastro-rules.test.ts` cobrem a matriz
+de situações/planos, alterações de configuração, múltiplos vínculos e a distinção
+entre permitir recadastro e comprovar criação no ERP.
+
 Quando uma decisão depende do ERP, a preferência é movê-la para o backend canônico
 e fazer Web e Android consumirem a resposta estruturada.
 

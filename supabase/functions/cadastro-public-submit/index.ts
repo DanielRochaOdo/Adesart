@@ -1,4 +1,4 @@
-import { loadCadastroRules, isHiddenCadastroPlan, isInvalidCadastroCompany, validateCurrentCompany, evaluateNewAdhesionEligibility } from "../_shared/cadastro-rules.ts";
+import { loadCadastroRules, isHiddenCadastroPlan, isInvalidCadastroCompany, validateCurrentCompany, evaluateNewAdhesionEligibility, newAdhesionBlockResponse } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { contractPdf } from "../_shared/contract-pdf.ts";
 import { duplicateParticipantCpfResponse, findDuplicateParticipantCpf } from "../_shared/cpf-uniqueness.ts";
@@ -246,6 +246,7 @@ async function checkErpEligibility(cpfValue: string, rules: Awaited<ReturnType<t
     const { associado, dep } = eligibility.matched;
     return {
       eligible: false,
+      reason: eligibility.reason,
       activeRecord: {
         codigoAssociado: associado?.codigo ?? null,
         codigoEmpresa: associado?.codigoDaEmpresa ?? null,
@@ -257,7 +258,7 @@ async function checkErpEligibility(cpfValue: string, rules: Awaited<ReturnType<t
     };
   }
 
-  return { eligible: true, activeRecord: null };
+  return { eligible: true, reason: null, activeRecord: null };
 }
 
 async function reconcile(snapshot: any) {
@@ -652,7 +653,7 @@ Deno.serve(async (req: Request) => {
 
     if (!erpResult) {
       stage = "erp_eligibility";
-      let erpEligibility: { eligible: boolean; activeRecord: any };
+      let erpEligibility: Awaited<ReturnType<typeof checkErpEligibility>>;
       try {
         erpEligibility = await checkErpEligibility(c.cpf, rules);
       } catch (eligibilityError) {
@@ -672,16 +673,13 @@ Deno.serve(async (req: Request) => {
         throw eligibilityError;
       }
 
-      if (!erpEligibility.eligible) {
+      if (!erpEligibility.eligible && erpEligibility.reason) {
         await supabase.from("public_contract_sessions").update({
           status: "needs_attention",
           updated_at: new Date().toISOString(),
         }).eq("id", claimed.id);
         claimedSessionId = null;
-        return jsonResponse({
-          error: "Este CPF ja possui uma adesao ativa no ERP",
-          code: "CPF_ACTIVE_IN_ERP",
-        }, 409);
+        return jsonResponse(newAdhesionBlockResponse(erpEligibility.reason), 409);
       }
     }
 

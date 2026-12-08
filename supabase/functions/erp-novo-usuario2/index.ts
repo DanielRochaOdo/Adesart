@@ -1,6 +1,6 @@
 import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
 import { requestStorageClient } from '../_shared/internal-email-documents.ts';
-import { loadCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionEligibility, type CadastroRules } from "../_shared/cadastro-rules.ts";
+import { loadCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionPreflight, newAdhesionBlockResponse, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
 import { duplicateParticipantCpfResponse, findDuplicateParticipantCpf } from "../_shared/cpf-uniqueness.ts";
@@ -551,7 +551,7 @@ const enqueueAttachment = async (
   return { queued: true, queue_id: created.id };
 };
 
-const assertNewMemberNotAlreadyActive = async (
+const checkNewAdhesionPreflight = async (
   cpfValue: string | null,
   empresaCodigo: number,
   erpToken: string,
@@ -572,18 +572,11 @@ const assertNewMemberNotAlreadyActive = async (
   );
   if (!response.ok) throw new Error("ERP_PREFLIGHT_UNAVAILABLE");
 
-  const payload = await response.json().catch(() => ({}));
-  const records = Array.isArray(payload?.dados) ? payload.dados : [];
+  const payload = await response.json();
+  if (!Array.isArray(payload?.dados)) throw new Error("ERP_PREFLIGHT_UNAVAILABLE");
 
-  // A elegibilidade considera TODOS os vínculos do CPF, não apenas a empresa
-  // escolhida. Se existir algum ativo, bloqueia mesmo com plano válido.
-  const eligibility = evaluateNewAdhesionEligibility(records, cpf, rules);
-  return {
-    active: eligibility.reason === "ACTIVE_IN_ERP",
-    shouldBlock: eligibility.blocked,
-    codigoAssociado: eligibility.matched?.associado?.codigo ?? null,
-    codigoEmpresa: eligibility.matched?.associado?.codigoDaEmpresa ?? null,
-  };
+  // Bloqueio usa todos os vínculos do CPF; reconciliação usa a empresa de destino.
+  return evaluateNewAdhesionPreflight(payload.dados, cpf, empresaCodigo, rules);
 };
 
 const queueAllPendingFiles = async (
@@ -912,9 +905,9 @@ Deno.serve(async (req: Request) => {
         }, 409);
       }
 
-      let preflight: { active: boolean; shouldBlock: boolean; codigoAssociado?: unknown; codigoEmpresa?: unknown };
+      let preflight: Awaited<ReturnType<typeof checkNewAdhesionPreflight>>;
       try {
-        preflight = await assertNewMemberNotAlreadyActive(
+        preflight = await checkNewAdhesionPreflight(
           textValue(existing?.cpf, responsavel?.cpf),
           Number(existing?.empresa_codigo || existing?.empresa_id || empresaCodigoPayload || 0),
           ERP_TOKEN,
@@ -922,7 +915,9 @@ Deno.serve(async (req: Request) => {
           rules,
         );
       } catch (preflightError) {
-        const message = preflightError instanceof Error ? preflightError.message : "ERP_PREFLIGHT_UNAVAILABLE";
+        console.error("[erp-novo-usuario2] Pré-validação da pendência indisponível:", preflightError);
+        const message = preflightError instanceof Error && preflightError.message === "LINK_PENDING_CPF_INVALID"
+          ? "LINK_PENDING_CPF_INVALID" : "ERP_PREFLIGHT_UNAVAILABLE";
         await supabase.from("link_pendencias").update({
           status: "aguardando_analise",
           last_error: message === "ERP_PREFLIGHT_UNAVAILABLE"
@@ -940,15 +935,18 @@ Deno.serve(async (req: Request) => {
         }, message === "ERP_PREFLIGHT_UNAVAILABLE" ? 503 : 409);
       }
 
-      if (preflight.shouldBlock) {
+      if (preflight.shouldBlock && preflight.reason) {
+        const rejection = newAdhesionBlockResponse(preflight.reason);
         const now = new Date().toISOString();
         await supabase.from("link_pendencias").update({
           status: "encerrado",
           resolved_at: now,
-          resolution_reason: "holder_already_active_in_erp",
-          last_error: "Titular ja possui adesao ativa no S4E.",
+          resolution_reason: preflight.reason === "ACTIVE_IN_ERP"
+            ? "holder_already_active_in_erp" : "holder_blocked_by_cadastro_config",
+          last_error: rejection.error,
           erp_response: {
             preflight: true,
+            reason: preflight.reason,
             codigoAssociado: preflight.codigoAssociado ?? null,
             codigoEmpresa: preflight.codigoEmpresa ?? null,
           },
@@ -956,10 +954,7 @@ Deno.serve(async (req: Request) => {
           updated_at: now,
         }).eq("id", existing.link_pendencia_id);
 
-        return jsonResponse({
-          error: "Este CPF ja possui uma adesao ativa no S4E. Nenhum novo cadastro foi enviado.",
-          code: "CPF_ACTIVE_IN_ERP",
-        }, 409);
+        return jsonResponse(rejection, 409);
       }
     }
 
@@ -992,16 +987,11 @@ Deno.serve(async (req: Request) => {
       }).eq("id", existing.link_pendencia_id);
     }
 
-    let regularPreflightBeforeSend: {
-      active: boolean;
-      shouldBlock: boolean;
-      codigoAssociado?: unknown;
-      codigoEmpresa?: unknown;
-    } | null = null;
+    let regularPreflightBeforeSend: Awaited<ReturnType<typeof checkNewAdhesionPreflight>> | null = null;
 
     if (!existing?.link_pendencia_id) {
       try {
-        regularPreflightBeforeSend = await assertNewMemberNotAlreadyActive(
+        regularPreflightBeforeSend = await checkNewAdhesionPreflight(
           textValue(existing?.cpf, responsavel?.cpf),
           Number(existing?.empresa_codigo || existing?.empresa_id || empresaCodigoPayload || 0),
           ERP_TOKEN,
@@ -1016,11 +1006,8 @@ Deno.serve(async (req: Request) => {
         }, 503);
       }
 
-      if (regularPreflightBeforeSend?.shouldBlock) {
-        return jsonResponse({
-          error: "Este CPF ja possui uma adesao ativa no S4E. Nenhum novo cadastro foi enviado.",
-          code: "CPF_ACTIVE_IN_ERP",
-        }, 422);
+      if (regularPreflightBeforeSend.shouldBlock && regularPreflightBeforeSend.reason) {
+        return jsonResponse(newAdhesionBlockResponse(regularPreflightBeforeSend.reason), 422);
       }
     }
 
@@ -1056,7 +1043,7 @@ Deno.serve(async (req: Request) => {
       isAlreadyActiveContractMessage(extractMessage(result))
     ) {
       try {
-        const postflight = await assertNewMemberNotAlreadyActive(
+        const postflight = await checkNewAdhesionPreflight(
           textValue(existing?.cpf, responsavel?.cpf),
           Number(existing?.empresa_codigo || existing?.empresa_id || empresaCodigoPayload || 0),
           ERP_TOKEN,
@@ -1064,7 +1051,7 @@ Deno.serve(async (req: Request) => {
           rules,
         );
 
-        const reconciledCode = positiveInt(postflight.codigoAssociado);
+        const reconciledCode = positiveInt(postflight.activeCodigoAssociado);
         if (postflight.active && reconciledCode) {
           const originalDados = result?.dados && typeof result.dados === "object"
             ? result.dados

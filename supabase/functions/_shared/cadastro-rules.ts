@@ -84,9 +84,8 @@ export type LinkCpfFlow =
   | "new_member";
 export type LinkCpfMatch = { associado: any; dep: any; isResponsible: boolean };
 
-/** Nova adesão: qualquer vínculo ATIVO do CPF impede contratar novamente,
- * independentemente do plano. Se nenhum vínculo estiver ativo, aplica-se
- * a configuração dinâmica de bloqueio de recadastro. */
+/** Nova adesão: um vínculo bloqueia apenas quando a situação é impeditiva E
+ * o plano não é permitido para recadastro. A configuração também rege ATIVO. */
 export function evaluateNewAdhesionEligibility(
   records: any[],
   cpfValue: string,
@@ -96,13 +95,14 @@ export function evaluateNewAdhesionEligibility(
   let configuredBlock: LinkCpfMatch | null = null;
   for (const associado of Array.isArray(records) ? records : []) {
     for (const dep of selectErpMemberCandidates(associado, cpf)) {
+      if (!isBlockedByCadastroRules(dep?.codigoSituacao, dep?.codigoPlano, rules)) continue;
       const isResponsible = digits(associado?.cpf) === cpf &&
         Number(dep?.tipo ?? dep?.Tipo ?? 1) === 1;
       const candidate = { associado, dep, isResponsible };
       if (isActiveErpMember(dep)) {
         return { blocked: true, reason: "ACTIVE_IN_ERP", matched: candidate };
       }
-      if (!configuredBlock && isBlockedByCadastroRules(dep?.codigoSituacao, dep?.codigoPlano, rules)) {
+      if (!configuredBlock) {
         configuredBlock = candidate;
       }
     }
@@ -110,6 +110,38 @@ export function evaluateNewAdhesionEligibility(
   return configuredBlock
     ? { blocked: true, reason: "BLOCKED_BY_CADASTRO_CONFIG", matched: configuredBlock }
     : { blocked: false, reason: null, matched: null };
+}
+
+/** Elegibilidade não prova criação no ERP: um plano válido pode estar ativo antes
+ * do envio. A reconciliação só observa titular ativo da empresa de destino. */
+export function evaluateNewAdhesionPreflight(
+  records: any[], cpfValue: string, companyCode: number, rules: CadastroRules,
+) {
+  const eligibility = evaluateNewAdhesionEligibility(records, cpfValue, rules);
+  const activeHolder = records.find((record) =>
+    Number(record?.codigoDaEmpresa) === companyCode && isActiveTitularForInclusion(record, cpfValue));
+  return {
+    active: Boolean(activeHolder),
+    activeCodigoAssociado: activeHolder?.codigo ?? null,
+    shouldBlock: eligibility.blocked,
+    reason: eligibility.reason,
+    codigoAssociado: eligibility.matched?.associado?.codigo ?? null,
+    codigoEmpresa: eligibility.matched?.associado?.codigoDaEmpresa ?? null,
+  };
+}
+
+export function newAdhesionBlockResponse(
+  reason: Exclude<ReturnType<typeof evaluateNewAdhesionEligibility>["reason"], null>,
+) {
+  return reason === "ACTIVE_IN_ERP"
+    ? {
+      error: "Este CPF possui vinculo ativo em plano que nao permite recadastro pelas configuracoes atuais. Nenhum novo cadastro foi enviado.",
+      code: "CPF_ACTIVE_IN_ERP",
+    }
+    : {
+      error: "A situacao e o plano deste CPF impedem o recadastro pelas configuracoes atuais. Nenhum novo cadastro foi enviado.",
+      code: "CPF_BLOCKED_BY_CADASTRO_CONFIG",
+    };
 }
 
 /**

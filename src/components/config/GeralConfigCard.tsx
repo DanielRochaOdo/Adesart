@@ -354,7 +354,7 @@ export function GeralConfigCard() {
             Situações que Barram Cadastro
           </h3>
           <p className="text-xs text-slate-600 mb-3">
-            Códigos de situação que impedem o recadastro de um associado existente no ERP.
+            Situações que bloqueiam o recadastro quando o plano do vínculo no ERP não está em Planos Válidos.
           </p>
 
           {editingSituacoes ? (
@@ -405,7 +405,7 @@ export function GeralConfigCard() {
             Planos Válidos
           </h3>
           <p className="text-xs text-slate-600 mb-3">
-            Códigos de planos permitidos para recadastro. Se o associado tiver um plano diferente destes, será bloqueado.
+            Planos que permitem recadastro mesmo nas situações de bloqueio, incluindo ATIVO. Outro vínculo do mesmo CPF em situação e plano impeditivos mantém o bloqueio.
           </p>
 
           {editingPlanos ? (
