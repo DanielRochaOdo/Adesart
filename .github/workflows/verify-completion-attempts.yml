@@ -65,8 +65,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verificar erros canonicos no Android
+      - name: Executar a suite completa de testes Android usada no release
         working-directory: android-app
         run: |
           chmod +x gradlew
-          ./gradlew :app:testStandardDebugUnitTest --tests br.com.vendamais.mobile.data.remote.SupabaseHttpTest --tests br.com.vendamais.mobile.data.remote.ErpSendOperationTest --tests br.com.vendamais.mobile.data.remote.CadastroEmailTest --tests br.com.vendamais.mobile.data.remote.CadastroSendResultParityTest
+          ./gradlew :app:testStandardDebugUnitTest

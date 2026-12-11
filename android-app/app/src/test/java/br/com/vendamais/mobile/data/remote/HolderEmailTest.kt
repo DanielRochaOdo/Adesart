@@ -29,9 +29,17 @@ class HolderEmailTest {
         for (email in listOf("", "sem-email", "a@b", "a@b.com,c@d.com", "a @b.com")) assertThat(HolderEmail.valid(email)).isFalse()
         assertThat(HolderEmail.valid(" titular@example.test ")).isTrue()
     }
-    @Test fun `falha de email nao manda repetir adesao`() {
-        val response = Json.parseToJsonElement("""{"welcomeDelivery":{"queued":false,"jobId":"job-test","error":"fila indisponivel"}}""").jsonObject
-        assertThat(HolderEmail.deliveryMessage(response)).contains("Nao reenvie o cadastro")
-        assertThat(HolderEmail.deliveryMessage(response)).contains("job-test")
+    @Test fun `falha de email orienta envio em Cadastradas sem repetir adesao`() {
+        val responses = listOf(
+            """{"welcomeDelivery":{"queued":false,"jobId":"job-test","error":"fila indisponivel"}}""",
+            """{"welcomeDelivery":{"queued":false,"error":"EMAIL_PREPARATION_TIMEOUT"}}""",
+        )
+        for (response in responses) {
+            val message = HolderEmail.deliveryMessage(Json.parseToJsonElement(response).jsonObject)
+            assertThat(message).contains("Adesao concluida")
+            assertThat(message).contains("falha no envio do e-mail")
+            assertThat(message).contains("aba Cadastradas")
+            assertThat(message).contains("Nao reenvie o cadastro")
+        }
     }
 }
