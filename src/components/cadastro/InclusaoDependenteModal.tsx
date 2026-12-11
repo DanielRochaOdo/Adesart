@@ -1,4 +1,6 @@
 import { welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { ConclusaoCadastroNotice } from './ConclusaoCadastroNotice';
+import { CadastroOperationError } from '../../lib/cadastroOperationError';
 import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { isPlanHidden } from '../../lib/planVisibility';
 import { useState, useEffect, useRef } from 'react';
@@ -140,6 +142,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
   const operationId = useRef(crypto.randomUUID());
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [completionMessage, setCompletionMessage] = useState<string | null>(null);
   const [pendingCompression, setPendingCompression] = useState<{ index: number; file: File } | null>(null);
   const [compressingFile, setCompressingFile] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -798,7 +801,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ cpf: cpfLimpo }),
+          body: JSON.stringify({ cpf: cpfLimpo, contexto: 'inclusao_dependente' }),
         }
       );
 
@@ -1398,7 +1401,7 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Erro ao incluir dependente');
+        throw new CadastroOperationError(response, result);
       }
 
       setErpCompleted(true);
@@ -1564,13 +1567,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
         console.error('[InclusaoDependente] ERP concluiu, mas houve falha no registro gerencial:', historicoError);
       }
 
-      setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
-      if (result.welcomeDelivery?.queued === false && result.welcomeDelivery?.status !== 'skipped') return;
-      setTimeout(() => {
-        clearInclusaoDraft();
-        onSuccess();
-        onClose();
-      }, 2000);
+      clearInclusaoDraft();
+      setCompletionMessage('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
     } catch (err: any) {
       console.error('Erro ao enviar:', err);
       const errorMessage = err.message || 'Erro ao incluir dependente';
@@ -1584,6 +1582,8 @@ export function InclusaoDependenteModal({ onClose, onSuccess }: InclusaoDependen
       setEnviando(false);
     }
   };
+
+  if (completionMessage) return <ConclusaoCadastroNotice message={completionMessage} onClose={() => { onSuccess(); onClose(); }} />;
 
   if (showEmpresaModal) {
     return (

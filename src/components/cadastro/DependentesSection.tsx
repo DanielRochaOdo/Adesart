@@ -62,7 +62,7 @@ export function DependentesSection({
     return () => onEditingStateChange?.(false);
   }, [isAdding, onEditingStateChange]);
 
-  const planosOcultos = config?.planos_ocultos || [];
+  const planosOcultos = config?.planos_ocultos;
 
   const planosFiltrados = planos.filter((p) => !isPlanHidden(p.Plano, planosOcultos));
 
@@ -191,7 +191,7 @@ export function DependentesSection({
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ cpf: cpfLimpo }),
+        body: JSON.stringify({ cpf: cpfLimpo, contexto: 'dependente' }),
       });
 
       const result = await response.json();

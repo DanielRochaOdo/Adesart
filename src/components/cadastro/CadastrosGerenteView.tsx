@@ -1,4 +1,5 @@
 import { readCadastroDetail } from '../../hooks/useCadastroPage';
+import { CadastroEmailButton } from './CadastroEmailButton';
 import { useState, useMemo, useEffect } from 'react';
 import { Users, Building2, ChevronDown, ChevronRight, Ban, Eye, CheckCircle2, Briefcase } from 'lucide-react';
 import { Cadastro } from '../../hooks/useCadastros';
@@ -333,6 +334,7 @@ export function CadastrosGerenteView({ cadastros, onSelect, statusFilter }: Prop
                                                 </div>
                                               </div>
                                               <div className="flex-shrink-0 flex gap-1">
+                                                {statusFilter === 'enviado' && <CadastroEmailButton cadastroId={cadastro.id} />}
                                                 {hasERPData && (
                                                   <button
                                                     onClick={() => void showERPDetails(cadastro)}

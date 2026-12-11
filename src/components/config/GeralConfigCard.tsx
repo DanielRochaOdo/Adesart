@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { parseConfigCodesInput } from '../../../supabase/functions/_shared/cadastro-config';
 import { useConfigCadastro } from '../../contexts/ConfigCadastroContext';
 import { Loader2 } from 'lucide-react';
 
@@ -88,18 +89,15 @@ export function GeralConfigCard() {
   const handleSaveSituacoes = async () => {
     if (!config) return;
 
-    const valores = tempSituacoes
-      .split(',')
-      .map(v => parseInt(v.trim()))
-      .filter(v => !isNaN(v));
-
     setUpdating(true);
     try {
-      await updateConfig({ situacoes_que_barram: valores });
+      await updateConfig({ situacoes_que_barram: parseConfigCodesInput(tempSituacoes) });
       setEditingSituacoes(false);
     } catch (error) {
       console.error('Error updating situacoes:', error);
-      alert('Erro ao atualizar situações');
+      alert(error instanceof Error && error.message.startsWith('CADASTRO_CONFIG_INVALID')
+        ? 'Informe apenas códigos inteiros separados por vírgula, ou deixe vazio para remover todos.'
+        : 'Erro ao atualizar situações');
     } finally {
       setUpdating(false);
     }
@@ -115,18 +113,15 @@ export function GeralConfigCard() {
   const handleSavePlanos = async () => {
     if (!config) return;
 
-    const valores = tempPlanos
-      .split(',')
-      .map(v => parseInt(v.trim()))
-      .filter(v => !isNaN(v));
-
     setUpdating(true);
     try {
-      await updateConfig({ planos_validos: valores });
+      await updateConfig({ planos_validos: parseConfigCodesInput(tempPlanos) });
       setEditingPlanos(false);
     } catch (error) {
       console.error('Error updating planos:', error);
-      alert('Erro ao atualizar planos');
+      alert(error instanceof Error && error.message.startsWith('CADASTRO_CONFIG_INVALID')
+        ? 'Informe apenas códigos inteiros separados por vírgula, ou deixe vazio para remover todos.'
+        : 'Erro ao atualizar planos');
     } finally {
       setUpdating(false);
     }
@@ -142,18 +137,15 @@ export function GeralConfigCard() {
   const handleSavePlanosOcultos = async () => {
     if (!config) return;
 
-    const valores = tempPlanosOcultos
-      .split(',')
-      .map(v => v.trim())
-      .filter(v => v !== '');
-
     setUpdating(true);
     try {
-      await updateConfig({ planos_ocultos: valores });
+      await updateConfig({ planos_ocultos: parseConfigCodesInput(tempPlanosOcultos).map(String) });
       setEditingPlanosOcultos(false);
     } catch (error) {
       console.error('Error updating planos ocultos:', error);
-      alert('Erro ao atualizar planos ocultos');
+      alert(error instanceof Error && error.message.startsWith('CADASTRO_CONFIG_INVALID')
+        ? 'Informe apenas códigos inteiros separados por vírgula, ou deixe vazio para remover todos.'
+        : 'Erro ao atualizar planos ocultos');
     } finally {
       setUpdating(false);
     }
@@ -169,18 +161,15 @@ export function GeralConfigCard() {
   const handleSaveEmpresasInvalidas = async () => {
     if (!config) return;
 
-    const valores = tempEmpresasInvalidas
-      .split(',')
-      .map(v => v.trim())
-      .filter(v => v !== '');
-
     setUpdating(true);
     try {
-      await updateConfig({ codigos_empresa_invalidos: valores });
+      await updateConfig({ codigos_empresa_invalidos: parseConfigCodesInput(tempEmpresasInvalidas).map(String) });
       setEditingEmpresasInvalidas(false);
     } catch (error) {
       console.error('Error updating codigos empresa invalidos:', error);
-      alert('Erro ao atualizar códigos de empresa inválidos');
+      alert(error instanceof Error && error.message.startsWith('CADASTRO_CONFIG_INVALID')
+        ? 'Informe apenas códigos inteiros separados por vírgula, ou deixe vazio para remover todos.'
+        : 'Erro ao atualizar códigos de empresa inválidos');
     } finally {
       setUpdating(false);
     }

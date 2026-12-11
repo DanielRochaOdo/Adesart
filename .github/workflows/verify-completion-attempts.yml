@@ -1,0 +1,72 @@
+name: Verificar tentativas de conclusao
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/_shared/internal-completion*'
+      - 'supabase/functions/_shared/internal-email-documents*'
+      - 'supabase/functions/_shared/public-flow.ts'
+      - 'supabase/functions/_shared/cadastro-email*'
+      - 'supabase/functions/_shared/welcome-email*'
+      - 'supabase/functions/cadastro-email/**'
+      - 'supabase/functions/process-contract-deliveries/**'
+      - 'supabase/migrations/*cadastro_email*'
+      - 'src/lib/cadastroEmail*'
+      - 'src/lib/holderEmail*'
+      - 'src/lib/cadastroSendResult*'
+      - 'src/components/cadastro/CadastroEmail*'
+      - 'src/components/cadastro/ConclusaoCadastroNotice.tsx'
+      - 'src/components/cadastro/Cadastros*'
+      - 'android-app/app/src/**/CadastroEmail*'
+      - 'android-app/app/src/**/HolderEmail*'
+      - 'android-app/app/src/**/CadastroWorkflowRepository.kt'
+      - 'android-app/app/src/**/CadastrosScreen.kt'
+      - 'supabase/functions/erp-novo-usuario2/**'
+      - 'supabase/functions/erp-novo-dependente/**'
+      - 'supabase/migrations/*internal_completion*'
+      - 'contracts/business-rules/*completion*'
+      - 'src/lib/cadastroOperationError*'
+      - 'src/hooks/useCadastros.ts'
+      - 'src/hooks/useCadastros.completion.test.mjs'
+      - 'src/components/cadastro/InclusaoDependenteModal.tsx'
+      - 'src/components/cadastro/ContinuarInclusaoDependenteModal.tsx'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'android-app/app/src/main/java/br/com/vendamais/mobile/data/remote/SupabaseHttp.kt'
+      - '.github/workflows/verify-completion-attempts.yml'
+permissions:
+  contents: read
+jobs:
+  backend-and-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:internal-completion-attempts
+      - run: npm run test:internal-completion-email
+      - run: node --test src/lib/cadastroSendResult.test.mjs
+      - run: node --test src/components/cadastro/CadastroEmailButton.test.mjs
+      - run: npm run build
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check --no-config --no-lock --node-modules-dir=none supabase/functions/erp-novo-usuario2/index.ts supabase/functions/erp-novo-dependente/index.ts supabase/functions/cadastro-email/index.ts supabase/functions/process-contract-deliveries/index.ts
+      - run: deno test --no-config --no-lock --node-modules-dir=none supabase/functions/_shared/internal-completion-attempt.test.ts supabase/functions/_shared/internal-completion-email_test.ts supabase/functions/_shared/cadastro-email.test.ts
+  android-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verificar erros canonicos no Android
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testStandardDebugUnitTest --tests br.com.vendamais.mobile.data.remote.SupabaseHttpTest --tests br.com.vendamais.mobile.data.remote.ErpSendOperationTest --tests br.com.vendamais.mobile.data.remote.CadastroEmailTest --tests br.com.vendamais.mobile.data.remote.CadastroSendResultParityTest

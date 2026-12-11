@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Layout } from '../components/Layout';
+import { CadastroConfigGate } from '../components/cadastro/CadastroConfigGate';
 import { NovoCadastroCard } from '../components/cadastro/NovoCadastroCard';
 import { CadastrosIncompletosList } from '../components/cadastro/CadastrosIncompletosList';
 import { CadastrosCompletosList } from '../components/cadastro/CadastrosCompletosList';
@@ -161,6 +162,7 @@ export function Cadastro() {
 
   return (
     <Layout>
+      <CadastroConfigGate>
       <div className="min-w-0 w-full max-w-full space-y-3 overflow-x-clip sm:space-y-4 md:space-y-6">
         <header className="vm-cadastro-hero flex min-w-0 flex-col gap-4 rounded-3xl p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-start gap-4">
@@ -354,6 +356,7 @@ export function Cadastro() {
           />
         )}
       </div>
+      </CadastroConfigGate>
     </Layout>
   );
 }

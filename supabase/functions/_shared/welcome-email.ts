@@ -32,6 +32,7 @@ export const welcomeEmail = (payload: {
   vendedorTelefone?: string | null;
   hasCoverageAttachments: boolean;
   internalCompletion?: boolean;
+  hasDocuments?: boolean;
 }) => {
   const fullName = String(payload.nome || "").trim();
   const firstName = fullName.split(/\s+/)[0] || "associado(a)";
@@ -64,7 +65,7 @@ export const welcomeEmail = (payload: {
   const text = [
     "Olá, " + firstName + "! Seja muito bem-vindo à Odontoart.",
     "Sua adesão ao plano odontológico Odontoart foi concluída com sucesso.",
-    "Seus documentos anexados: " + docsText + ". Guarde-os para futuras consultas.",
+    payload.hasDocuments === false ? "" : "Seus documentos anexados: " + docsText + ". Guarde-os para futuras consultas.",
     "Para utilizar seu plano, observe os períodos de carência aplicáveis à sua empresa.",
     sellerName ? "Seu consultor: " + sellerName : "",
     contactUrl ? "Entrar em contato com meu consultor: " + contactUrl : "",
@@ -81,7 +82,7 @@ export const welcomeEmail = (payload: {
     '<meta name="color-scheme" content="light"><title>Boas-vindas à Odontoart</title>',
     '<style>@media only screen and (max-width:620px){.outer{width:100%!important}.pad{padding-left:22px!important;padding-right:22px!important}.headline{font-size:27px!important;line-height:34px!important}.stack{display:block!important;width:100%!important;box-sizing:border-box!important}.gap{height:10px!important}.cta-left{padding-right:0!important}.cta-right{padding-left:0!important}}</style>',
     '</head><body style="margin:0;padding:0;background:#f3f7f3;font-family:Arial,Helvetica,sans-serif;color:#20332a;">',
-    '<div style="display:none;font-size:1px;line-height:1px;color:#f3f7f3;max-height:0;max-width:0;opacity:0;overflow:hidden;">Sua adesão foi concluída. Confira seus documentos e veja como começar a usar o aplicativo Odontoart.</div>',
+    '<div style="display:none;font-size:1px;line-height:1px;color:#f3f7f3;max-height:0;max-width:0;opacity:0;overflow:hidden;">Sua adesão foi concluída. Veja como começar a usar o aplicativo Odontoart.</div>',
     '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background:#f3f7f3;"><tr><td align="center" style="padding:32px 12px 44px;">',
     '<table role="presentation" class="outer" cellpadding="0" cellspacing="0" border="0" width="600" style="width:600px;max-width:600px;border-collapse:separate;background:#fff;border-radius:18px;overflow:hidden;">',
     '<tr><td class="pad" style="padding:28px 42px 26px;border-top:6px solid #50c900;"><img src="' + LOGO_CID_URL + '" alt="Odontoart — Planos Odontológicos" width="216" style="display:block;width:216px;height:auto;max-width:100%;border:0;outline:none;text-decoration:none;"></td></tr>',
@@ -90,8 +91,8 @@ export const welcomeEmail = (payload: {
     '<p style="margin:0;font-size:16px;line-height:25px;color:#30553d;">Olá, <strong>' + escapeHtml(firstName) + '!</strong> Seja muito bem-vindo à Odontoart.</p></td></tr>',
     '<tr><td class="pad" style="padding:30px 42px 12px;font-size:15px;line-height:25px;color:#344c3b;">Sua adesão ao plano odontológico Odontoart foi concluída com sucesso. Estamos felizes em fazer parte da sua jornada de cuidado com a saúde bucal.</td></tr>',
     '<tr><td class="pad" style="padding:14px 42px 25px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:separate;border:1px solid #dceadd;border-radius:12px;background:#f8fbf7;"><tr><td style="padding:20px 22px;">',
-    '<div style="font-size:17px;font-weight:bold;line-height:23px;color:#19532e;">📎 Seus documentos estão neste e-mail</div>',
-    '<p style="margin:8px 0 0;font-size:14px;line-height:22px;color:#40594a;">Confira os anexos: ' + docsHtml + '. Guarde esses documentos para quando precisar consultá-los.</p>',
+    payload.hasDocuments === false ? '' : '<div style="font-size:17px;font-weight:bold;line-height:23px;color:#19532e;">📎 Seus documentos estão neste e-mail</div>',
+    payload.hasDocuments === false ? '' : '<p style="margin:8px 0 0;font-size:14px;line-height:22px;color:#40594a;">Confira os anexos: ' + docsHtml + '. Guarde esses documentos para quando precisar consultá-los.</p>',
     '<p style="margin:14px 0 0;font-size:14px;line-height:22px;color:#40594a;">Para utilizar seu plano, observe os <strong>períodos de carência aplicáveis à sua empresa</strong>. Em caso de dúvida, fale com seu consultor.</p>',
     contactHtml, '</td></tr></table></td></tr>',
     '<tr><td class="pad" style="padding:0 42px 14px;"><h2 style="margin:0 0 8px;font-size:21px;line-height:28px;color:#174e2e;">Comece a aproveitar seu aplicativo</h2><p style="margin:0;font-size:14px;line-height:23px;color:#526b59;">Preparamos tutoriais rápidos para facilitar o seu dia a dia:</p></td></tr>',

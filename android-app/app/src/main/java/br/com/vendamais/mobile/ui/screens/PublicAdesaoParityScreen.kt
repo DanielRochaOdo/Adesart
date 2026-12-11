@@ -70,6 +70,14 @@ import br.com.vendamais.mobile.ui.components.VendaLoadingState
 import br.com.vendamais.mobile.ui.components.VendaWizardProgress
 import br.com.vendamais.mobile.ui.components.WebCard
 import br.com.vendamais.mobile.ui.components.bringIntoViewOnFocus
+import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import br.com.vendamais.mobile.data.models.CadastroConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -208,28 +216,47 @@ fun PublicAdesaoParityScreen(
         validationErrors = emptyList()
     }
 
-    LaunchedEffect(token) {
-        loading = true
-        runCatching { viewModel.resolvePublicCadastroLink(token, linkVisitId) }
-            .onSuccess { result ->
-                if (result.ok && result.link != null) {
-                    link = result.link
-                } else {
-                    invalidConsultant = result.consultant
-                    error = result.error ?: "Link invalido ou inativo."
+    var publicConfig by remember(token) { mutableStateOf<CadastroConfig?>(null) }
+    var configError by remember(token) { mutableStateOf<String?>(null) }
+    var configRetry by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(token, configRetry, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                try {
+                    val current = viewModel.fetchPublicCadastroConfig()
+                    val reloadPlans = link == null || publicConfig?.planosOcultos != current.planosOcultos
+                    publicConfig = current
+                    configError = null
+                    if (reloadPlans) {
+                        val result = viewModel.resolvePublicCadastroLink(token, linkVisitId)
+                        if (result.ok && result.link != null) {
+                            link = result.link
+                        } else {
+                            link = null
+                            invalidConsultant = result.consultant
+                            error = result.error ?: "Link invalido ou inativo."
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.e("PublicCadastroConfig", "Falha ao atualizar configuracoes do link", failure)
+                    publicConfig = null
+                    configError = failure.message ?: "Falha ao carregar configuracoes."
+                } finally {
+                    loading = false
                 }
+                delay(30_000L)
             }
-            .onFailure {
-                error = CadastroApiErrorMapper.mapUserMessage(it.message, "Falha ao carregar link.")
-            }
-        loading = false
+        }
     }
 
     val currentLink = link
     val requiresAuthorization =
         authoritativeRequiresAuthorization == true || currentLink?.requiresAuthorization == true
-    val hiddenCodes = remember(currentLink?.planosOcultos) {
-        currentLink?.planosOcultos.orEmpty().mapNotNull { it.trim().toIntOrNull() }.toSet()
+    val hiddenCodes = remember(publicConfig?.planosOcultos) {
+        publicConfig?.planosOcultos?.map { it.toInt() }?.toSet()
     }
     val plans = remember(flowMode, existingPlans, currentLink?.id, currentLink?.planos, currentLink?.planosRaw, hiddenCodes) {
         val source = if (flowMode == "existing_member") {
@@ -246,9 +273,10 @@ fun PublicAdesaoParityScreen(
         } else {
             extractLegacyPlans(currentLink?.planosRaw, currentLink?.planosOcultos.orEmpty())
         }
-        source.filterNot { it.codigo in hiddenCodes }
+        if (hiddenCodes == null) emptyList() else source.filterNot { it.codigo in hiddenCodes }
     }
-    LaunchedEffect(plans) {
+    LaunchedEffect(plans, publicConfig) {
+        if (publicConfig == null) return@LaunchedEffect
         val available = plans.map { it.codigo }.toSet()
         if (titularPlano != 0 && titularPlano !in available) titularPlano = 0
         dependentes.indices.forEach { index ->
@@ -405,6 +433,17 @@ fun PublicAdesaoParityScreen(
 
     if (loading) {
         PublicLoadingScreen()
+        return
+    }
+
+    if (publicConfig == null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Configuracoes de cadastro") },
+            text = { Text(configError ?: "Carregando configuracoes...") },
+            confirmButton = { TextButton(onClick = { configRetry++ }) { Text("Tentar novamente") } },
+            dismissButton = { TextButton(onClick = onClose) { Text("Fechar") } },
+        )
         return
     }
 

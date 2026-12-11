@@ -1,6 +1,7 @@
-import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure } from "../_shared/internal-completion-email.ts";
+import { existingInternalEmailResult, resolveInternalHolderEmail, prepareInternalEmail, internalEmailResult, recordEmailErpFailure, optionalInternalEmail } from "../_shared/internal-completion-email.ts";
 import { requestStorageClient } from '../_shared/internal-email-documents.ts';
-import { loadCadastroRules, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionPreflight, newAdhesionBlockResponse, type CadastroRules } from "../_shared/cadastro-rules.ts";
+import { beginInternalCompletion, completionAttemptResponse, CompletionAttemptError, type InternalCompletionAttempt } from '../_shared/internal-completion-attempt.ts';
+import { loadCadastroConfig, isHiddenCadastroPlan, validateCurrentCompany, evaluateNewAdhesionPreflight, newAdhesionBlockResponse, type CadastroRules } from "../_shared/cadastro-rules.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
 import { duplicateParticipantCpfResponse, findDuplicateParticipantCpf } from "../_shared/cpf-uniqueness.ts";
@@ -691,6 +692,8 @@ Deno.serve(async (req: Request) => {
 
   let pendingIdForError: string | null = null;
   let completionJobId: string | null = null;
+  let emailFailure: Record<string, unknown> | null = null;
+  let completionAttempt: InternalCompletionAttempt | undefined;
 
   try {
     const requestBody = await req.json();
@@ -813,7 +816,18 @@ Deno.serve(async (req: Request) => {
     }));
     requestBody.dados.dependente = requestedDependents;
 
-    const rules = await loadCadastroRules(supabase);
+    if (!existing?.link_pendencia_id) {
+      if (!cadastroId) return jsonResponse({ error: "Cadastro obrigatorio para concluir a adesao.", code: "CADASTRO_ID_REQUIRED" }, 400);
+      if (!existing) return jsonResponse({ error: "Cadastro não encontrado. Reabra a adesão antes de concluir.", code: "CADASTRO_NOT_FOUND" }, 404);
+      const started = await beginInternalCompletion(supabase, `adesao:${cadastroId}`, auth.user.id, requestBody);
+      if (started.replay) return jsonResponse(started.replay);
+      completionAttempt = started.attempt;
+    }
+
+    const rules = await loadCadastroConfig(supabase);
+    if (!existing?.link_pendencia_id && rules.exigir_arquivo && !existing?.arquivo_path) {
+      return jsonResponse({ error: "Anexo obrigatório. Selecione um arquivo antes de finalizar.", code: "ATTACHMENT_REQUIRED" }, 409);
+    }
     if (requestedDependents.some((dep: any) => isHiddenCadastroPlan(dep?.plano, rules))) {
       return jsonResponse({ error: "Plano oculto nas configurações. Selecione outro plano.", code: "PLAN_HIDDEN" }, 409);
     }
@@ -1013,18 +1027,22 @@ Deno.serve(async (req: Request) => {
 
     if (!existing?.link_pendencia_id) {
       if (!cadastroId) return jsonResponse({ error: "Cadastro obrigatorio para concluir a adesao.", code: "CADASTRO_ID_REQUIRED" }, 400);
-      let recipient: { email: string; source: string };
-      try { recipient = resolveInternalHolderEmail(requestBody); }
-      catch (error) { return jsonResponse({ error: (error as Error).message, code: "HOLDER_EMAIL_CONFIRMATION_REQUIRED" }, 400); }
-      completionJobId = await prepareInternalEmail(supabase, {
+      const emailPreparation = await optionalInternalEmail(supabase, completionAttempt!.id, async (signal) => {
+      const recipient = resolveInternalHolderEmail(requestBody);
+      return await prepareInternalEmail(createServiceClient(signal), {
+        attemptId: completionAttempt!.id,
         key: `adesao:${cadastroId}`, owner: auth.user.id, kind: "adesao", email: recipient.email, emailSource: recipient.source,
         holderName: nomePayload, holderCpf: String(responsavel.cpf || existing?.cpf || ''), companyCode: empresaCodigoPayload,
         sellerCode: Number(requestBody.dados.parceiro?.codigo), participants: requestBody.dados.dependente || [],
         documents: existing?.arquivo_path ? [{ path: existing.arquivo_path, name: existing.arquivo_nome }] : [],
-        sourceClient: requestStorageClient(req),
+        sourceClient: requestStorageClient(req, signal),
       });
+      });
+      completionJobId = emailPreparation.jobId;
+      emailFailure = emailPreparation.failure;
     }
     const startedAt = Date.now();
+    if (completionAttempt) await completionAttempt.sending();
     const response = await fetch(ERP_URL, {
       method: "POST",
       headers: { token: ERP_TOKEN, "Content-Type": "application/json" },
@@ -1032,7 +1050,7 @@ Deno.serve(async (req: Request) => {
       signal: AbortSignal.timeout(45_000),
     });
 
-    let result = await response.json().catch(() => ({}));
+    let result = await response.json();
     let hasCode = positiveInt(result?.dados?.codigo, result?.data?.dados?.codigo);
     let ok = response.ok && Boolean(hasCode);
     let reconciledAlreadyActive = false;
@@ -1088,6 +1106,17 @@ Deno.serve(async (req: Request) => {
             : {}),
         }
       : { error: extractMessage(result), details: result };
+
+    if (completionAttempt) {
+      responseBody.completionAttemptId = completionAttempt.id;
+      // A negative/technical reply is not proof of rollback of every participant.
+      // Only explicit reconciliation may turn an uncertain result into a rejection.
+      await completionAttempt.outcome(ok ? 'erp_confirmed' : 'uncertain', responseBody, ok ? undefined : responseBody.error);
+      if (!ok) {
+        responseBody.code = 'COMPLETION_RESULT_UNCERTAIN';
+        responseBody.error = `${responseBody.error} ${new CompletionAttemptError('COMPLETION_RESULT_UNCERTAIN', completionAttempt.id).message}`;
+      }
+    }
 
     let canonicalSync: Record<string, unknown> | null = null;
     let attachmentQueue: Record<string, unknown> | null = null;
@@ -1303,7 +1332,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (completionJobId && !ok) await recordEmailErpFailure(supabase, completionJobId, String(responseBody.error));
-    const welcomeDelivery = completionJobId && ok ? await internalEmailResult(supabase, completionJobId) : null;
+    const welcomeDelivery = ok ? (emailFailure || (completionJobId ? await internalEmailResult(supabase, completionJobId) : null)) : null;
 
     const { error: logError } = await supabase.from("api_logs").insert({
       user_id: auth.user.id,
@@ -1314,6 +1343,7 @@ Deno.serve(async (req: Request) => {
         cadastro_id: cadastroId || null,
         idempotency_key: idempotencyKey || null,
         empresa_codigo: empresaCodigoPayload,
+        completion_attempt_id: completionAttempt?.id || null,
       },
       response_body: ok
         ? {
@@ -1334,18 +1364,28 @@ Deno.serve(async (req: Request) => {
     }
 
     if (ok) {
-      return jsonResponse({
+      const finalResponse = {
         ...responseBody,
         canonicalSync,
         welcomeDelivery,
         attachmentQueue,
         attachmentQueues,
-      }, 200);
+      };
+      if (completionAttempt && canonicalSync?.ok === true) {
+        const { error: finalSyncError } = await supabase.from('cadastros')
+          .update({ erp_response: finalResponse }).eq('id', cadastroId).select('id').single();
+        if (finalSyncError) throw new Error(`COMPLETION_FINAL_RESPONSE_FAILED:${finalSyncError.message}`, { cause: finalSyncError });
+        await completionAttempt.outcome('confirmed', finalResponse);
+      }
+      return jsonResponse(finalResponse, 200);
     }
 
-    return jsonResponse(responseBody, Math.max(response.status, 400));
+    return jsonResponse(responseBody, completionAttempt ? 409 : Math.max(response.status, 400));
   } catch (error) {
     console.error("[erp-novo-usuario2]", error);
+    const attemptError = completionAttempt ? await completionAttempt.failure(error) : null;
+    const attemptResponse = completionAttemptResponse(attemptError || error);
+    if (attemptResponse) return attemptResponse;
     const message = error instanceof Error ? error.message : String(error);
     if (message.startsWith('EMAIL_DOCUMENT_')) return jsonResponse({ error: message, code: 'EMAIL_DOCUMENT_ERROR' }, 400);
     if (completionJobId) await recordEmailErpFailure(supabase, completionJobId, message);
@@ -1398,5 +1438,10 @@ Deno.serve(async (req: Request) => {
       error: "Erro interno do servidor",
       details: message,
     }, 500);
+  } finally {
+    if (completionAttempt) {
+      try { await completionAttempt.closePreparation(); }
+      catch (closeError) { console.error('[erp-novo-usuario2] Falha ao encerrar preparação', { attemptId: completionAttempt.id, closeError }); }
+    }
   }
 });

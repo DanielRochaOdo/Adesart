@@ -564,6 +564,25 @@ fun VendaMaisApp(
         state = state,
         viewModel = viewModel,
     )
+
+    if (state.isAuthenticated && state.cadastroWorkspace.config == null &&
+        (state.activeTab in setOf(MainTab.CADASTROS, MainTab.SETTINGS) || state.selectedCadastro != null)) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Configuracoes de cadastro") },
+            text = { Text(state.cadastroConfigError ?: "Carregando configuracoes de cadastro...") },
+            confirmButton = {
+                TextButton(onClick = viewModel::reloadCadastroConfig, enabled = !state.cadastroConfigLoading) {
+                    Text("Tentar novamente")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.closeCadastro(); viewModel.selectTab(MainTab.DASHBOARD) }) {
+                    Text("Voltar")
+                }
+            },
+        )
+    }
 }
 
 @Composable

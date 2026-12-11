@@ -1,3 +1,5 @@
+import { CadastroConfigGate } from '../components/cadastro/CadastroConfigGate';
+import { parseConfigCodes } from '../../supabase/functions/_shared/cadastro-config';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -41,7 +43,7 @@ type LinkData = {
   empresaExigeMatricula: number;
   requiresAuthorization: boolean;
   planos: PublicPlan[];
-  planosOcultos?: Array<string | number>;
+  planosOcultos: Array<string | number>;
   vendedorNome: string;
   vendedorTelefone?: string | null;
   coberturaPlanos?: Record<string, string>;
@@ -271,7 +273,8 @@ function Turnstile({ onToken }: { onToken: (token: string) => void }) {
 
 export function PublicCadastroLink() {
   const { token: routeToken } = useParams<{ token: string }>();
-  const { parentescos } = useConfigCadastro();
+  const { parentescos, config } = useConfigCadastro();
+  const hiddenCodesKey = config ? JSON.stringify(config.planos_ocultos) : null;
   const [linkToken] = useState(() => routeToken || sessionStorage.getItem('adesart-public-link-token') || '');
   const [linkData, setLinkData] = useState<LinkData | null>(null);
   const [requiresAuthorization, setRequiresAuthorization] = useState(false);
@@ -308,12 +311,12 @@ export function PublicCadastroLink() {
 
   const plans = useMemo(
     () => (flowMode === 'existing_member' ? existingPlans : (linkData?.planos || []))
-      .filter((plan) => !isPlanHidden(plan.Plano, linkData?.planosOcultos)),
-    [existingPlans, flowMode, linkData],
+      .filter((plan) => !isPlanHidden(plan.Plano, config?.planos_ocultos)),
+    [existingPlans, flowMode, linkData, config?.planos_ocultos],
   );
 
   useEffect(() => {
-    if (!linkData) return;
+    if (!linkData || !config) return;
     const available = new Set(plans.map((plan) => Number(plan.Plano)));
     setForm((current) => current.titularPlano && !available.has(Number(current.titularPlano))
       ? { ...current, titularPlano: 0 } : current);
@@ -322,7 +325,7 @@ export function PublicCadastroLink() {
       return current.map((dep) => dep.plano && !available.has(Number(dep.plano))
         ? { ...dep, plano: 0 } : dep);
     });
-  }, [linkData, plans]);
+  }, [linkData, plans, config]);
 
   useEffect(() => {
     if (plans.length !== 1) return;
@@ -370,6 +373,8 @@ export function PublicCadastroLink() {
       return;
     }
 
+    if (hiddenCodesKey === null) return;
+    let cancelled = false;
     if (routeToken) sessionStorage.setItem('adesart-public-link-token', routeToken);
 
     const resolve = async () => {
@@ -386,17 +391,22 @@ export function PublicCadastroLink() {
           throw new Error(result.error || 'Link indisponível');
         }
         const resolvedLink = result.link as LinkData;
-        setLinkData(resolvedLink);
-        setRequiresAuthorization(resolvedLink.requiresAuthorization === true);
+        resolvedLink.planosOcultos = parseConfigCodes(resolvedLink.planosOcultos, "planos_ocultos").map(String);
+        if (cancelled) return;
+        setLinkData(current => ({ ...resolvedLink, requiresAuthorization: current?.requiresAuthorization === true || resolvedLink.requiresAuthorization === true }));
+        setRequiresAuthorization(current => current || resolvedLink.requiresAuthorization === true);
         if (routeToken) window.history.replaceState({}, '', '/adesao');
       } catch (resolveError) {
+        if (cancelled) return;
+        setLinkData(null);
         setError(resolveError instanceof Error ? resolveError.message : 'Não foi possível carregar este link.');
       } finally {
-        setLoadingLink(false);
+        if (!cancelled) setLoadingLink(false);
       }
     };
     resolve();
-  }, [linkToken, routeToken]);
+    return () => { cancelled = true; };
+  }, [linkToken, routeToken, hiddenCodesKey]);
 
   const authenticate = async () => {
     setError('');
@@ -995,7 +1005,7 @@ export function PublicCadastroLink() {
                   })}
                 </div>
           )}
-          {children}
+          <CadastroConfigGate>{children}</CadastroConfigGate>
         </div>
       </main>
     </div>

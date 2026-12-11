@@ -1,3 +1,4 @@
+import { isPlanHidden } from '../../lib/planVisibility';
 import { principalHolderEmail } from "../../lib/holderEmail";
 import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { useState, useEffect, useRef } from 'react';
@@ -832,6 +833,14 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
   };
 
   const validateCadastro = (requireArquivo: boolean) => {
+    if (!config) {
+      setError('Configuracoes de cadastro indisponiveis. Tente novamente.');
+      return false;
+    }
+    if (requireArquivo && dependentes.some(dep => isPlanHidden(dep.plano, config.planos_ocultos))) {
+      setError('Um plano selecionado foi ocultado. Selecione outro plano antes de cadastrar.');
+      return false;
+    }
     setError('');
     setSuccess('');
 

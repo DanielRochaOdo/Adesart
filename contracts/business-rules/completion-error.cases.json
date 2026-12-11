@@ -1,0 +1,6 @@
+[
+  {"code":"COMPLETION_IN_PROGRESS","error":"Esta adesão já está sendo processada. Aguarde a conclusão antes de tentar novamente."},
+  {"code":"COMPLETION_RESULT_UNCERTAIN","error":"O resultado da tentativa anterior precisa ser verificado no ERP. Não reenvie a adesão; informe a referência ao suporte."},
+  {"code":"COMPLETION_ERP_CONFIRMED","error":"O ERP confirmou a operação, mas a conclusão no sistema ainda precisa de verificação. Não reenvie a adesão; informe a referência ao suporte."},
+  {"code":"COMPLETION_LEGACY_REVIEW_REQUIRED","error":"Existe uma tentativa anterior sem confirmação suficiente. O suporte precisa verificar o resultado no ERP antes de liberar uma nova tentativa."}
+]

@@ -24,11 +24,9 @@ object HolderEmail {
     fun valid(value: String): Boolean = value.trim().length <= 254 && Regex("^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$").matches(value.trim())
     fun deliveryMessage(response: JsonObject): String {
         val delivery = response["welcomeDelivery"] as? JsonObject ?: return ""
-        if (delivery["status"]?.jsonPrimitive?.contentOrNull == "skipped") return "Adesão concluída sem envio de e-mail: endereço não informado."
+        if (delivery["status"]?.jsonPrimitive?.contentOrNull == "skipped") return "Adesão concluída sem envio de e-mail: endereço não informado. Você pode enviá-lo depois na aba Cadastradas."
         if (delivery["queued"]?.jsonPrimitive?.booleanOrNull != true) {
-            return "A operacao foi concluida no ERP, mas o e-mail precisa de verificacao. Referencia: " +
-                delivery["jobId"]?.jsonPrimitive?.contentOrNull.orEmpty() + ". " +
-                delivery["error"]?.jsonPrimitive?.contentOrNull.orEmpty() + " Nao reenvie o cadastro."
+            return "Adesao concluida. Houve uma falha no envio do e-mail. Voce pode envia-lo depois na aba Cadastradas. Nao reenvie o cadastro."
         }
         return if (delivery["status"]?.jsonPrimitive?.contentOrNull == "sent") "E-mail enviado ao titular."
             else "E-mail do titular enfileirado para envio."

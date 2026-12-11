@@ -130,7 +130,11 @@ const sendEmail = async (supabase: any, payload: any, jobId: string) => {
   if (!username || !password || !from) throw new Error("SMTP_SECRETS_NOT_CONFIGURED");
   if (!recipient) throw new Error("EMAIL_RECIPIENT_MISSING");
 
-  const documents = payload.internalCompletion
+  const documents = payload.manualDelivery === true && payload.documentMode === 'none'
+    ? []
+    : payload.manualDelivery === true && payload.documentMode === 'public_contract'
+    ? [{ filename: String(payload.fileName || 'Contrato.pdf'), content: await downloadContract(supabase, payload), contentType: 'application/pdf' }]
+    : payload.internalCompletion
     ? await loadInternalEmailDocuments(supabase, payload)
     : [{ filename: String(payload.fileName || "Contrato-Odontoart.pdf"), content: await downloadContract(supabase, payload), contentType: "application/pdf" }];
   const coverageAttachments = payload.internalCompletion ? [] : await loadCoverageAttachments(supabase, payload);
@@ -141,6 +145,7 @@ const sendEmail = async (supabase: any, payload: any, jobId: string) => {
     vendedorTelefone: payload.vendedorTelefone,
     hasCoverageAttachments,
     internalCompletion: payload.internalCompletion === true,
+    hasDocuments: documents.length > 0,
   });
   const transporter = nodemailer.createTransport({
     host: smtpHost,

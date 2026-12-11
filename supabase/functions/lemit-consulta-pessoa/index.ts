@@ -1,5 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { loadCadastroConfig } from "../_shared/cadastro-rules.ts";
+import { isLemmitEnabled } from "../_shared/cadastro-config.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -71,6 +73,11 @@ Deno.serve(async (req: Request) => {
     }
 
     requestBody = await req.json();
+    const config = await loadCadastroConfig(supabase);
+    if (!isLemmitEnabled(config, requestBody.contexto)) {
+      return new Response(JSON.stringify({ error: "Consulta Lemmit desativada nas configurações para este fluxo.", code: "LEMMIT_DISABLED" }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     const { cpf } = requestBody;
 
     if (!cpf) {
@@ -370,8 +377,13 @@ Deno.serve(async (req: Request) => {
     console.error("Error in lemit-consulta-pessoa:", error);
     statusCode = 500;
     errorMessage = error instanceof Error ? error.message : "Erro interno do servidor";
+    const configFailure = errorMessage.startsWith("CADASTRO_CONFIG_");
+    const contextFailure = errorMessage === "LEMMIT_CONTEXT_REQUIRED";
+    statusCode = configFailure ? 503 : contextFailure ? 400 : 500;
     responseBody = {
-      error: errorMessage,
+      error: configFailure ? "Configuracoes de cadastro indisponiveis. Tente novamente."
+        : contextFailure ? "Atualize o aplicativo ou a pagina para informar o contexto da consulta Lemmit." : errorMessage,
+      ...(configFailure || contextFailure ? { code: errorMessage.split(":")[0] } : {}),
     };
 
     await saveLog(supabase, {

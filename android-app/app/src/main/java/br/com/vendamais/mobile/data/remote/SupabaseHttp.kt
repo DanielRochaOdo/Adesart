@@ -34,10 +34,12 @@ internal class SupabaseHttpException(
     val hint: String?,
     val requestId: String?,
     val responseBody: String,
+    val completionAttemptId: String? = null,
 ) : IllegalStateException(
     "$backendMessage [HTTP $statusCode; $requestMethod $endpoint" +
         (backendCode?.let { "; codigo=$it" } ?: "") +
-        (requestId?.let { "; requisicao=$it" } ?: "") + "]",
+        (requestId?.let { "; requisicao=$it" } ?: "") +
+        (completionAttemptId?.let { "; tentativa=$it" } ?: "") + "]",
 )
 
 internal fun HttpRequestBuilder.applyAuthHeaders(session: SavedSession) {
@@ -211,6 +213,7 @@ private suspend fun HttpResponse.toReadableException(json: Json): SupabaseHttpEx
         hint = fields?.get("hint")?.asString(),
         requestId = headers["sb-request-id"] ?: headers["x-request-id"],
         responseBody = body,
+        completionAttemptId = fields?.get("completionAttemptId")?.asString(),
     )
 }
 

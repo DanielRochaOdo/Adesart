@@ -1341,6 +1341,8 @@ private fun CadastroCard(
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var showEmail by rememberSaveable(cadastro.id) { mutableStateOf(false) }
+    if (showEmail) CadastroEmailDialog(cadastro.id, viewModel) { showEmail = false }
     var selectedStatusId by rememberSaveable(cadastro.id, cadastro.statusAdesaoId) {
         mutableStateOf(cadastro.statusAdesaoId.orEmpty())
     }
@@ -1396,6 +1398,9 @@ private fun CadastroCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (cadastro.status == "enviado") {
+                OutlinedButton(onClick = { showEmail = true }) { Text("Enviar ou reenviar e-mail") }
+            }
             if (isPendingCadastro) {
                 SelectionField(
                     label = "Status da adesao",

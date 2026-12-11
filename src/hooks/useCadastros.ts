@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
+import { CadastroOperationError } from '../lib/cadastroOperationError';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 
 const ERP_ABORT_FRIENDLY_MESSAGE =
   'A conexao foi interrompida durante o envio. Nao foi possivel confirmar automaticamente o resultado. Atualize a tela para verificar se o cadastro foi concluido antes de tentar novamente.';
 
-const ERP_SITUACOES_ATIVAS = [1, 4, 6];
 const inFlightCadastroEnvios = new Map<string, Promise<any>>();
 const PENDING_CADASTRO_STATUSES = ['incompleto', 'adesoes_pendentes'] as const;
 
@@ -237,7 +237,7 @@ export function useCadastros() {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ cpf }),
+      body: JSON.stringify({ cpf, contexto: 'titular' }),
     });
 
     if (!response.ok) {
@@ -515,11 +515,6 @@ export function useCadastros() {
     return updated;
   };
 
-  const extractDependentesPayload = (payload: Record<string, unknown>) => {
-    const dados = payload.dados as { dependente?: any[] } | undefined;
-    return Array.isArray(dados?.dependente) ? dados.dependente : [];
-  };
-
   const syncCadastroEnviado = async (id: string, _payload: Record<string, unknown>, _result: any) => {
     // erp-novo-usuario2 e a autoridade da conclusao. O Web apenas recarrega
     // o estado canonico persistido pelo backend para nao sobrescrever
@@ -543,109 +538,12 @@ export function useCadastros() {
     }
   };
 
-  const reconcileCadastroAfterAbort = async (
-    id: string,
-    payload: Record<string, unknown>,
-    token: string
-  ) => {
-    try {
-      const dependentesPayload = extractDependentesPayload(payload);
-      const titularPayload = dependentesPayload.find((dep: any) => Number(dep?.tipo) === 1);
-      const cpfTitular = normalizeCpf(titularPayload?.cpf);
-
-      if (!cpfTitular || cpfTitular.length !== 11) {
-        return null;
-      }
-
-      const checkApiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/erp-check-associado`;
-      const checkResponse = await fetch(checkApiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ cpf: cpfTitular }),
-      });
-
-      if (!checkResponse.ok) {
-        return null;
-      }
-
-      const checkResult = await checkResponse.json();
-      if (!checkResult?.exists || !Array.isArray(checkResult?.dados) || checkResult.dados.length === 0) {
-        return null;
-      }
-
-      const dependentesPorCpf = new Map<string, Array<{ codigo: string; situacao: number }>>();
-      let titularAtivoNoERP = false;
-
-      for (const associado of checkResult.dados) {
-        const cpfAssociado = normalizeCpf(associado?.cpf);
-        const dependentesAssociado = Array.isArray(associado?.dependentes) ? associado.dependentes : [];
-
-        for (const depERP of dependentesAssociado) {
-          const cpfDependente = normalizeCpf(depERP?.numeroCpfDependente);
-          if (!cpfDependente) continue;
-
-          const situacao = Number(depERP?.codigoSituacao);
-          const lista = dependentesPorCpf.get(cpfDependente) || [];
-          lista.push({
-            codigo: String(depERP?.codigoDependente || ''),
-            situacao,
-          });
-          dependentesPorCpf.set(cpfDependente, lista);
-
-          if (cpfDependente === cpfTitular && ERP_SITUACOES_ATIVAS.includes(situacao)) {
-            titularAtivoNoERP = true;
-          }
-        }
-
-        if (cpfAssociado === cpfTitular && dependentesAssociado.some((depERP: any) =>
-          ERP_SITUACOES_ATIVAS.includes(Number(depERP?.codigoSituacao))
-        )) {
-          titularAtivoNoERP = true;
-        }
-      }
-
-      if (!titularAtivoNoERP) {
-        return null;
-      }
-
-      const dependentesReconciliados = dependentesPayload
-        .map((dep: any) => {
-          const cpfDep = normalizeCpf(dep?.cpf);
-          if (!cpfDep) return null;
-
-          const candidatos = dependentesPorCpf.get(cpfDep) || [];
-          const candidatoAtivo = candidatos.find((item) => ERP_SITUACOES_ATIVAS.includes(item.situacao));
-          const escolhido = candidatoAtivo || candidatos[0];
-          if (!escolhido?.codigo) return null;
-
-          return {
-            codigo: escolhido.codigo,
-            contrato: '',
-          };
-        })
-        .filter(Boolean);
-
-      const reconciledResult = {
-        success: true,
-        reconciled: true,
-        data: {
-          dados: {
-            codigo: checkResult?.summary?.codigo || checkResult?.dados?.[0]?.codigo || null,
-            dependentes: dependentesReconciliados,
-          },
-          mensagem: 'Envio reconciliado automaticamente apos falha de conexao',
-        },
-      };
-
-      await syncCadastroEnviado(id, payload, reconciledResult);
-      return reconciledResult;
-    } catch (reconcileError) {
-      console.error('Erro ao reconciliar cadastro apos AbortError:', reconcileError);
-      return null;
-    }
+  const reconcileCadastroAfterAbort = async (id: string) => {
+    const { data, error } = await supabase.from('cadastros')
+      .select('id,status,erp_response').eq('id', id).maybeSingle();
+    if (error) throw error;
+    if (data?.id !== id || data.status !== 'enviado' || data.erp_response?.success !== true || !data.erp_response?.data?.dados) return null;
+    return data.erp_response;
   };
 
   const enviarParaERP = async (id: string, payload: Record<string, unknown>) => {
@@ -677,29 +575,9 @@ export function useCadastros() {
         const result = await response.json();
 
         if (!response.ok || result.error) {
-          if (result.details?.codigo === 3 && result.details?.mensagem?.includes('cadastrado e ativo no contrato')) {
-            const dependentesAtivos = await checkDependentesAtivos(payload);
-
-            if (dependentesAtivos.length > 0) {
-              const error: any = new Error('Dependente(s) ja cadastrado(s)');
-              error.dependentesAtivos = dependentesAtivos;
-              error.codigo = 3;
-              throw error;
-            }
-          }
-
-          let mensagemErro = result.error || 'Erro ao enviar para o ERP';
-
-          if (result.details?.mensagem) {
-            mensagemErro = `${mensagemErro} (${result.details.mensagem.trim()})`;
-          }
-
-          await updateCadastro(id, {
-            status: 'incompleto',
-            payload_erp: payload,
-            erp_response: result,
-          });
-          throw new Error(mensagemErro);
+          // A concurrent request may have completed already. Only the backend
+          // owns the outcome; never overwrite it from an HTTP failure.
+          throw new CadastroOperationError(response, result);
         }
 
         if (result.data?.dados === null || result.data?.dados === undefined) {
@@ -709,11 +587,6 @@ export function useCadastros() {
             mensagemErro = `${mensagemErro} (${result.data.mensagem.trim()})`;
           }
 
-          await updateCadastro(id, {
-            status: 'incompleto',
-            payload_erp: payload,
-            erp_response: result,
-          });
           throw new Error(mensagemErro);
         }
 
@@ -721,6 +594,7 @@ export function useCadastros() {
         return result;
       } catch (error) {
         console.error('Error sending to ERP:', error);
+        if (error instanceof CadastroOperationError) throw error;
 
         if (
           error &&
@@ -731,12 +605,16 @@ export function useCadastros() {
         }
 
         if (isAbortLikeError(error)) {
-          const reconciledResult = await reconcileCadastroAfterAbort(id, payload, token);
+          let reconciledResult;
+          try { reconciledResult = await reconcileCadastroAfterAbort(id); }
+          catch (confirmationError) {
+            throw Object.assign(new Error(ERP_ABORT_FRIENDLY_MESSAGE), { cause: error, confirmationError });
+          }
           if (reconciledResult) {
             return reconciledResult;
           }
 
-          throw new Error(ERP_ABORT_FRIENDLY_MESSAGE);
+          throw Object.assign(new Error(ERP_ABORT_FRIENDLY_MESSAGE), { cause: error });
         }
 
         if (error instanceof Error) {
@@ -760,68 +638,6 @@ export function useCadastros() {
       inFlightCadastroEnvios.delete(id);
     }
   };
-  const checkDependentesAtivos = async (payload: Record<string, unknown>): Promise<Array<{
-    nome: string;
-    cpf: string;
-    empresa: string;
-    situacao: string;
-  }>> => {
-    const dependentesAtivos: Array<{
-      nome: string;
-      cpf: string;
-      empresa: string;
-      situacao: string;
-    }> = [];
-
-    const dados = payload.dados as any;
-    const dependentes = dados?.dependente || [];
-
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY;
-    const checkApiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/erp-check-associado`;
-
-    const situacoesAtivas = ERP_SITUACOES_ATIVAS;
-
-    for (const dep of dependentes) {
-      try {
-        const cpfLimpo = dep.cpf.replace(/\D/g, '');
-
-        const response = await fetch(checkApiUrl, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ cpf: cpfLimpo }),
-        });
-
-        const result = await response.json();
-
-        if (result.exists && result.dados && result.dados.length > 0) {
-          for (const associado of result.dados) {
-            if (associado.dependentes && associado.dependentes.length > 0) {
-              for (const dependente of associado.dependentes) {
-                if (situacoesAtivas.includes(dependente.codigoSituacao)) {
-                  dependentesAtivos.push({
-                    nome: dep.nome,
-                    cpf: dep.cpf,
-                    empresa: associado.nomeFantasiaDaEmpresa || 'Não informado',
-                    situacao: dependente.nomeSituacao || `Código ${dependente.codigoSituacao}`,
-                  });
-                  break;
-                }
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Erro ao verificar dependente:', dep.cpf, error);
-      }
-    }
-
-    return dependentesAtivos;
-  };
-
   const deleteCadastro = async (id: string) => {
     if (profile?.role === 'CADASTRO') {
       const { data: cadastro, error: cadastroError } = await supabase

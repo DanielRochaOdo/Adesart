@@ -9,7 +9,7 @@ for (const scenario of cases) {
     const result = cadastroSendResult('cadastro-test', scenario.response, scenario.hasAttachment);
     assert.equal(result.persisted, scenario.persisted);
     assert.equal(result.attachmentQueued, scenario.attachmentQueued);
-    assert.equal(result.complete, scenario.persisted && (!scenario.hasAttachment || scenario.attachmentQueued) && (scenario.response.welcomeDelivery?.status === 'skipped' || scenario.response.welcomeDelivery?.queued !== false));
+    assert.equal(result.complete, scenario.persisted && (!scenario.hasAttachment || scenario.attachmentQueued));
     if (scenario.messageContains) assert.ok(result.message.includes(scenario.messageContains));
     if (!result.complete) assert.match(result.message, /[Nn]ao reenvie/);
     if (scenario.response.canonicalSync?.error) assert.ok(result.message.includes(scenario.response.canonicalSync.error));

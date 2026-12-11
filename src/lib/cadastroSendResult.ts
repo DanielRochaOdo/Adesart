@@ -39,5 +39,5 @@ export function cadastroSendResult(
   }
   const emailMessage = welcomeDeliveryMessage(response.welcomeDelivery);
   if (emailMessage) message += ` ${emailMessage}`;
-  return { persisted, attachmentQueued, message, complete: persisted && (!hasAttachment || attachmentQueued) && (response.welcomeDelivery?.status === 'skipped' || response.welcomeDelivery?.queued !== false) };
+  return { persisted, attachmentQueued, message, complete: persisted && (!hasAttachment || attachmentQueued) };
 }

@@ -2,12 +2,8 @@
  * Regras de cadastro (id=1), consultadas do Supabase a cada operação.
  * Não usar valores padrão codificados: a lista vazia é uma configuração válida.
  */
-export interface CadastroRules {
-  situacoes_que_barram: number[];
-  planos_validos: number[];
-  planos_ocultos: string[];
-  codigos_empresa_invalidos: string[];
-}
+import { parseCadastroRuleLists, parseCadastroConfig, type CadastroRuleLists } from "./cadastro-config.ts";
+export type CadastroRules = CadastroRuleLists;
 
 const code = (value: unknown) => {
   if (value === null || value === undefined || String(value).trim() === "") return "";
@@ -30,17 +26,14 @@ export async function loadCadastroRules(supabase: any): Promise<CadastroRules> {
   const { data, error } = await supabase.from("cadastro_config")
     .select("situacoes_que_barram,planos_validos,planos_ocultos,codigos_empresa_invalidos")
     .eq("id", 1).maybeSingle();
-  if (error || !data || !Array.isArray(data.situacoes_que_barram) ||
-    !Array.isArray(data.planos_validos) || !Array.isArray(data.planos_ocultos) ||
-    !Array.isArray(data.codigos_empresa_invalidos)) {
-    throw new Error("CADASTRO_CONFIG_UNAVAILABLE");
-  }
-  return {
-    situacoes_que_barram: data.situacoes_que_barram.map(Number),
-    planos_validos: data.planos_validos.map(Number),
-    planos_ocultos: data.planos_ocultos.map(String),
-    codigos_empresa_invalidos: data.codigos_empresa_invalidos.map(String),
-  };
+  if (error) throw new Error("CADASTRO_CONFIG_UNAVAILABLE", { cause: error });
+  return parseCadastroRuleLists(data);
+}
+
+export async function loadCadastroConfig(supabase: any) {
+  const { data, error } = await supabase.from("cadastro_config").select("*").eq("id", 1).maybeSingle();
+  if (error) throw new Error("CADASTRO_CONFIG_UNAVAILABLE", { cause: error });
+  return parseCadastroConfig(data);
 }
 
 export function selectErpMemberCandidates(associado: any, cpfValue?: string): any[] {

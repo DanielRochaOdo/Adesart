@@ -1,4 +1,6 @@
 import { principalHolderEmail, welcomeDeliveryMessage } from "../../lib/holderEmail";
+import { ConclusaoCadastroNotice } from './ConclusaoCadastroNotice';
+import { CadastroOperationError } from '../../lib/cadastroOperationError';
 import { useHolderEmailConfirmation } from './HolderEmailConfirmation';
 import { isPlanHidden } from '../../lib/planVisibility';
 import { X, Loader2, AlertCircle, CheckCircle2, Upload, Plus, Trash2, Save } from 'lucide-react';
@@ -195,6 +197,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
   const [erpCompleted, setErpCompleted] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [completionMessage, setCompletionMessage] = useState<string | null>(null);
   const [pendingCompression, setPendingCompression] = useState<{ index: number; file: File } | null>(null);
   const [compressingFile, setCompressingFile] = useState(false);
   const [lemmitLimitExceeded, setLemmitLimitExceeded] = useState<{
@@ -755,7 +758,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ cpf: cpfLimpo }),
+          body: JSON.stringify({ cpf: cpfLimpo, contexto: 'inclusao_dependente' }),
         }
       );
 
@@ -1272,7 +1275,6 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
     }
 
     setLoading(true);
-    let erpInclusaoConcluida = false;
 
     try {
       await persistContinuarProgress();
@@ -1382,7 +1384,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Erro ao incluir dependente');
+        throw new CadastroOperationError(response, result);
       }
 
       setErpCompleted(true);
@@ -1391,7 +1393,6 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         throw new Error(errorMsg);
       }
 
-      erpInclusaoConcluida = true;
 
       if (!cadastro.link_pendencia_id && result?.data?.dados?.dependentes && result.data.dados.dependentes.length > 0) {
         for (let i = 0; i < dependentesAtuais.length; i++) {
@@ -1528,13 +1529,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
         );
       }
 
-      setSuccess('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
-      if (result.welcomeDelivery?.queued === false && result.welcomeDelivery?.status !== 'skipped') return;
-      setTimeout(() => {
-        clearContinuarDraft();
-        onSuccess();
-        onClose();
-      }, 2000);
+      clearContinuarDraft();
+      setCompletionMessage('Dependentes incluidos com sucesso! ' + welcomeDeliveryMessage(result.welcomeDelivery));
 
     } catch (err: any) {
       console.error('Erro ao incluir dependente:', err);
@@ -1546,16 +1542,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
             : 'Erro ao incluir dependentes';
       setError(errorMessage);
 
-      if (!erpInclusaoConcluida) {
-        const { error: rollbackError } = await supabase
-          .from('cadastros')
-          .update({ status: 'incompleto' })
-          .eq('id', cadastro.id);
-
-        if (rollbackError) {
-          console.error('Erro ao reverter status do cadastro:', rollbackError);
-        }
-      }
+      // A lost response may follow an ERP commit. The canonical backend owns
+      // the outcome; a client exception cannot roll the cadastro back.
     } finally {
       setLoading(false);
     }
@@ -1654,6 +1642,8 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
       }
     }
   };
+
+  if (completionMessage) return <ConclusaoCadastroNotice message={completionMessage} onClose={() => { onSuccess(); onClose(); }} />;
 
   if (showEmpresaModal) {
     return (

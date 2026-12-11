@@ -77,6 +77,13 @@ class CadastroWorkflowRepository(
 ) {
     private val logTag = "CadastroWorkflowRepository"
 
+    suspend fun cadastroEmailContext(session: SavedSession, cadastroId: String): br.com.vendamais.mobile.data.models.CadastroEmailContext =
+        client.safePost("${AppConfig.supabaseUrl}/functions/v1/cadastro-email", json,
+            buildJsonObject { put("action", "status"); put("cadastroId", cadastroId) }) { applyAuthHeaders(session) }
+
+    suspend fun sendCadastroEmail(session: SavedSession, body: JsonObject): br.com.vendamais.mobile.data.models.CadastroEmailSendResult =
+        client.safePost("${AppConfig.supabaseUrl}/functions/v1/cadastro-email", json, body) { applyAuthHeaders(session) }
+
     private fun isDuplicateDraftConstraintError(throwable: Throwable): Boolean =
         throwable is SupabaseHttpException && throwable.backendCode == "23505" &&
             CadastroApiErrorMapper.isPendingCadastroConstraintViolation(throwable.backendMessage)
@@ -98,7 +105,7 @@ class CadastroWorkflowRepository(
     private data class CadastroStatusRow(
         val status: String? = null,
     )
-    suspend fun fetchCadastroConfig(session: SavedSession): CadastroConfig? {
+    suspend fun fetchCadastroConfig(session: SavedSession): CadastroConfig {
         return getList<CadastroConfig>(
             path = "cadastro_config",
             session = session,
@@ -107,7 +114,7 @@ class CadastroWorkflowRepository(
                 parameter("select", "*")
                 parameter("limit", 1)
             },
-        ).firstOrNull()
+        ).singleOrNull()?.validated() ?: throw IllegalStateException("Configuracao de cadastro indisponivel. Tente novamente.")
     }
 
     suspend fun fetchPlanosMap(session: SavedSession): List<PlanoMap> {
@@ -628,7 +635,7 @@ class CadastroWorkflowRepository(
     suspend fun createDraftFromCpf(
         session: SavedSession,
         profile: MobileProfile,
-        config: CadastroConfig?,
+        config: CadastroConfig,
         input: CpfConsultInput,
     ): CpfConsultResult = coroutineScope {
         val cpf = CadastroPayloadBuilder.normalizeDigits(input.cpf)
@@ -694,7 +701,7 @@ class CadastroWorkflowRepository(
         var cadastroBase = CadastroBaseData(cpf = cpf)
         var lemmitRaw: JsonElement? = null
 
-        if (config?.ativarLemmit != false) {
+        if (config.ativarLemmit) {
             val canUse = runCatching {
                 withTimeoutOrNull(2500) { canUseLemmit(session, profile.id) }
             }.onFailure { throwable ->
@@ -704,7 +711,7 @@ class CadastroWorkflowRepository(
             if (canUse == true) {
                 var lemmitFailureMessage: String? = null
                 val lemmitResponse = runCatching {
-                    withTimeoutOrNull(8500) { consultarCpfLemmit(session, cpf) }
+                    withTimeoutOrNull(8500) { consultarCpfLemmit(session, cpf, "titular") }
                 }.onFailure { throwable ->
                     lemmitFailureMessage = throwable.message
                     Log.w(logTag, "createDraftFromCpf consultarCpfLemmit falhou, seguindo sem lemmit", throwable)
@@ -836,7 +843,7 @@ class CadastroWorkflowRepository(
     suspend fun sendCadastroToErp(
         session: SavedSession,
         profile: MobileProfile,
-        config: CadastroConfig?,
+        config: CadastroConfig,
         cadastroId: String,
         cadastroPrefetched: CadastroDetalhe? = null,
         enderecoHint: JsonElement? = null,
@@ -1577,11 +1584,11 @@ class CadastroWorkflowRepository(
         }
     }
 
-    private suspend fun validateCadastroReady(cadastro: CadastroDetalhe, config: CadastroConfig?) {
+    private suspend fun validateCadastroReady(cadastro: CadastroDetalhe, config: CadastroConfig) {
         if (cadastro.nome.isNullOrBlank()) throw IllegalStateException("Cadastro sem nome.")
         if (cadastro.dataNascimento.isNullOrBlank()) throw IllegalStateException("Cadastro sem data de nascimento.")
         if ((cadastro.empresaId ?: cadastro.empresaCodigo) == null) throw IllegalStateException("Selecione uma empresa antes de enviar.")
-        if ((cadastro.linkPendenciaId != null || config?.exigirArquivo == true) && cadastro.arquivoPath.isNullOrBlank()) {
+        if ((cadastro.linkPendenciaId != null || config.exigirArquivo) && cadastro.arquivoPath.isNullOrBlank()) {
             throw IllegalStateException("Anexo obrigatorio. Selecione um arquivo antes de finalizar.")
         }
         validateEnderecoCepForErp(cadastro.endereco)
@@ -1593,13 +1600,13 @@ class CadastroWorkflowRepository(
             throw IllegalStateException("Cadastro sem dependentes validos para envio.")
         }
         dependentes.forEachIndexed { index, dependente ->
-            if (dependente.plano <= 0) {
+            if (dependente.plano <= 0 || dependente.plano.toString() in config.planosOcultos) {
                 val alvo = if (index == 0) "titular" else "dependente ${index + 1}"
                 throw IllegalStateException("Selecione um plano valido para $alvo antes de enviar.")
             }
         }
-        if ((cadastro.linkPendenciaId != null || config?.exigirArquivo == true) && cadastro.arquivoPath.isNullOrBlank()) {
-            Log.w(logTag, "validateCadastroReady arquivo ausente id=${cadastro.id} linkPendencia=${cadastro.linkPendenciaId != null} exigirArquivo=${config?.exigirArquivo == true}")
+        if ((cadastro.linkPendenciaId != null || config.exigirArquivo) && cadastro.arquivoPath.isNullOrBlank()) {
+            Log.w(logTag, "validateCadastroReady arquivo ausente id=${cadastro.id} linkPendencia=${cadastro.linkPendenciaId != null} exigirArquivo=${config.exigirArquivo}")
             throw IllegalStateException("Esta solicitacao exige arquivo anexado antes do envio.")
         }
     }
@@ -2007,11 +2014,11 @@ class CadastroWorkflowRepository(
         }
     }
 
-    suspend fun consultarCpfLemmit(session: SavedSession, cpf: String): LemmitResponse {
+    suspend fun consultarCpfLemmit(session: SavedSession, cpf: String, contexto: String): LemmitResponse {
         return client.safePost(
             url = "${AppConfig.supabaseUrl}/functions/v1/lemit-consulta-pessoa",
             json = json,
-            body = buildJsonObject { put("cpf", cpf) },
+            body = buildJsonObject { put("cpf", cpf); put("contexto", contexto) },
         ) {
             applyAuthHeaders(session)
         }
@@ -2290,6 +2297,20 @@ class CadastroWorkflowRepository(
                 Log.w(logTag, "Falha ao encerrar pendente duplicado de inclusao id=${item.id}", throwable)
             }
         }
+    }
+
+    suspend fun fetchPublicCadastroConfig(): CadastroConfig {
+        val rows: List<CadastroConfig> = client.safeGet(
+            url = "${AppConfig.supabaseUrl}/rest/v1/cadastro_config",
+            json = json,
+        ) {
+            header("apikey", AppConfig.supabaseAnonKey)
+            parameter("id", "eq.1")
+            parameter("select", "*")
+            parameter("limit", 1)
+        }
+        return rows.singleOrNull()?.validated()
+            ?: throw IllegalStateException("Configuracao de cadastro indisponivel. Tente novamente.")
     }
 
     suspend fun resolvePublicCadastroLink(token: String, visitId: String): PublicCadastroLinkResolveResponse {

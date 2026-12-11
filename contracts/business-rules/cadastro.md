@@ -61,6 +61,48 @@ Web e Android devem usar a mesma classificação.
 - O roteamento do Link para inclusão de dependentes continua exigindo titular
   ativo na empresa do próprio Link. Essa decisão é distinta de nova adesão.
 
+## Carregamento e aplicacao de Configuracoes > Geral
+
+- `cadastro_config.id=1` deve existir, conter as quatro listas e as quatro flags booleanas.
+  Ausencia, resposta incompleta ou erro de leitura interrompem o fluxo com mensagem e
+  tentativa explicita; nunca significam listas vazias ou flags padrao.
+- Codigos sao inteiros nao negativos. Espacos e zeros a esquerda sao normalizados;
+  entradas invalidas rejeitam todo o salvamento. Uma lista explicitamente vazia e valida.
+- Web e Android atualizam a configuracao ao retornar ao aplicativo e a cada 30 segundos
+  enquanto visivel. Web tambem revalida por Realtime. Respostas antigas nao podem
+  substituir uma leitura iniciada depois de uma alteracao. Falhas invalidam o snapshot,
+  preservando os dados e anexos em edicao. iOS recebe a mesma regra pelo Web canonico.
+- Sem configuracao valida, nenhum plano pode ser oferecido. Plano 5 em `planos_ocultos`
+  fica fora dos seletores de titular e dependente, inclusive rascunhos e Link.
+  O catalogo bruto da empresa continua completo para historico e para permitir reexibir
+  planos removidos da lista. O backend revalida todos os planos enviados na operacao.
+- `situacoes_que_barram` e `planos_validos` seguem a regra de elegibilidade acima.
+  `codigos_empresa_invalidos` contem codigos de **situacao da empresa**, nao IDs de empresas.
+- `ativar_lemmit`, `lemmit_dependente` e `lemmit_inclusao_dependente` sao independentes.
+  `lemit-consulta-pessoa` exige `contexto` igual a `titular`, `dependente` ou
+  `inclusao_dependente`, consulta a flag correspondente e rejeita com `LEMMIT_DISABLED`
+  antes de qualquer consumo externo. Contexto ausente exige atualizacao do cliente;
+  nao se presume um fluxo. Os contratos especificos do Link publico continuam separados.
+- `exigir_arquivo=true` tambem e validado por `erp-novo-usuario2` antes do ERP.
+  Desativa-lo nao remove exigencias independentes de documentos de pendencias do Link
+  ou do envio de documentos por e-mail.
+
+### Publicacao desta correcao
+
+Nao ha migration: as colunas e permissoes de leitura ja existem. Publicar o Web,
+que atende tambem ao shell iOS, e distribuir uma nova versao Android. O iOS atual
+nao exige novo binario porque carrega o Web remoto.
+
+Publicar novamente as Edge Functions que importam `cadastro-rules.ts`:
+`cadastro-link-resolve`, `cadastro-public-authenticate`, `cadastro-public-contract-prepare`,
+`cadastro-public-dependent-submit`, `cadastro-public-submit`, `erp-check-associado`,
+`erp-novo-dependente`, `erp-novo-usuario2` e `lemit-consulta-pessoa`.
+Preparar clientes com `contexto` antes de ativar a nova Edge Lemmit; versoes antigas
+receberao `LEMMIT_CONTEXT_REQUIRED` nessa consulta e precisam ser atualizadas.
+
+Validacoes: `npm run test:cadastro-config`, testes Deno de `cadastro-config.test.ts`
+e `cadastro-rules.test.ts`, e `:app:testStandardDebugUnitTest` (inclui `CadastroConfigTest`).
+
 ## Dependente ativo
 
 O cliente Android não pode transformar uma mensagem textual como
@@ -147,8 +189,8 @@ Regras duplicadas nos clientes devem ser evitadas.
 - Nao existe geracao de aceite digital nos fluxos internos. O e-mail envia os arquivos anexados durante a operacao (PDF, JPG ou PNG), incluindo o contrato assinado quando esse for o arquivo anexado. Sem PDF de cobertura. O Link publico preserva seu aceite, cobertura e os quatro tutoriais.
 - O e-mail interno descreve os documentos anexados e mostra apenas os tres primeiros tutoriais; remove o item 04 de atualizacao do cartao de credito tanto no HTML quanto no texto simples.
 - Nova adesao usa o arquivo persistido no cadastro. Inclusao envia `emailDocuments: [{path,name}]` fora de `dados`, para os anexos dos dependentes dessa operacao. O backend le os arquivos com as permissoes do operador e guarda copias com hash em `contracts/internal-documents/` antes de chamar o ERP. Nao encaminha essa lista ao ERP.
-- Anexo obrigatorio para preparar esse envio: arquivos ausentes/inacessiveis bloqueiam antes do ERP com erro explicito. Limites: PDF/JPG/PNG, 5 MB por arquivo e 15 MB por e-mail. Caminhos repetidos nao duplicam anexos.
-- Clientes que informam e-mail sem confirmacao explicita recebem `HOLDER_EMAIL_CONFIRMATION_REQUIRED` antes do envio ao ERP, com orientacao para atualizar o app/pagina. Nao ha escolha automatica de contatos locais ou do ERP. O Link publico preserva seu fluxo existente.
+- A copia de documentos do envio automatico usa PDF/JPG/PNG, 5 MB por arquivo e 15 MB por e-mail. Caminhos repetidos nao duplicam anexos. Falhas nesta preparacao sao registradas e apresentadas em `welcomeDelivery`, sem interromper a adesao. As exigencias de documento para o ERP permanecem independentes.
+- E-mail preenchido sem confirmacao explicita nao autoriza entrega: registra falha de preparacao, mas permite concluir a adesao. Nao ha escolha automatica de contatos locais ou do ERP para o envio automatico. O Link publico preserva seu fluxo existente.
 - `contract_delivery_jobs` recebe snapshot imutavel, chave da operacao e estado `awaiting_erp`
   antes da escrita ERP. Esse estado nao e consumido pelo worker.
 - A gravacao canonica da adesao (cadastros) ou da confirmacao da inclusao (api_logs) libera
@@ -156,8 +198,34 @@ Regras duplicadas nos clientes devem ser evitadas.
   PATCH autenticado do cliente nao representa confirmacao ERP.
 - Repeticoes nao substituem destinatario/snapshot nem reiniciam jobs enviados. Conflito de snapshot
   exige verificacao; timeout de ERP mantem `awaiting_erp`, sem disparo nem reenvio automatico.
+
+### Revisoes de conclusao interna
+
+- `internal_completion_attempts` controla cada tentativa no backend. A fila continua
+  em `awaiting_erp` ate confirmacao; o resultado ERP tem estado proprio, distinto da entrega.
+- Requisicoes simultaneas da mesma operacao nao podem executar dois POSTs ERP.
+  Expirar um envio muda seu resultado para incerto e nunca autoriza repeticao automatica.
+- Uma tentativa sem envio ou com ausencia de criacao confirmada pode receber nova
+  revisao no mesmo cadastro. Snapshots antigos e evidencias ficam preservados;
+  e-mails ja liberados nao podem mudar de destinatario nem reiniciar a entrega.
+- O trigger de confirmacao exige o UUID da mesma tentativa. Falhas apos confirmacao
+  ERP nao autorizam criar outra adesao. Conclusao confirmada retorna a resposta existente.
+- Respostas negativas sem garantia de rollback integral exigem reconciliacao canonica;
+  texto de erro, CPF ativo ou tempo decorrido nao comprovam ausencia de criacao.
+- Web, Android e iOS apresentam a mensagem e referencia canonicas. Uma recusa HTTP
+  nao autoriza o cliente a gravar `status=incompleto` ou substituir a resposta persistida.
+- Procedimento, estados, publicacao coordenada e RPC de revisao administrativa:
+  [Controle de tentativas](../../docs/CONTROLE_TENTATIVAS_CONCLUSAO.md).
 - `welcomeDelivery` informa `queued`, `jobId`, `status` ou `error`. Falha de e-mail nao desfaz
   conclusao ERP e nunca autoriza repetir o cadastro. Clientes exibem essa distincao.
+- Preparacao, armazenamento e consulta da fila de e-mail nao condicionam a autorizacao do POST ERP.
+  Preparacao limitada a 20 segundos, com cancelamento das requisicoes de Storage/banco;
+  consultas/registro do diagnostico limitados a 3 segundos. Timeout de e-mail gera aviso,
+  enquanto a lease ERP continua obrigatoria. Preparacao tardia nao altera tentativa ja enviada.
+  `email_error` preserva o diagnostico na tentativa; falha ao registra-lo permanece nos logs.
+  A confirmacao canonica isola apenas falhas da liberacao da fila e registra o erro, mantendo
+  obrigatorias a prova ERP e a persistencia comercial. Web, Android e iOS avisam que o e-mail
+  pode ser enviado depois na aba Cadastradas; nao reabrem a adesao por esse motivo.
 - Worker envia os bytes originais das copias, verifica o hash e usa os retries/lease existentes. A limpeza dos arquivos temporarios pelo fluxo ERP nao afeta o e-mail. Confirmacao da fila exige a mesma lease.
 - SMTP nao oferece garantia absoluta de exatamente uma entrega em caso de perda de confirmacao
   depois da aceitacao da mensagem. O Message-ID e estavel por job; nao criar jobs duplicados.
@@ -172,6 +240,34 @@ Regras duplicadas nos clientes devem ser evitadas.
   desabilitado apenas no worker; o handler exige service_role ou token privado. Cron a cada
   dois minutos; erros SQL e resultados HTTP permanecem observaveis em cron/pg_net.
 - Jobs internos antigos sem snapshot de documentos enviados pelo vendedor exigem revisao explicita; nao geram nem enviam aceite automatico como substituto. Entregas ja enviadas nao sao alteradas ou reenviadas.
+
+### Envio e reenvio pela aba Cadastradas
+
+- Web (incluindo iOS via WKWebView) e Android disponibilizam a acao para todo cadastro
+  com `status=enviado` acessivel ao operador, inclusive nas visoes de supervisor/gerente.
+- `cadastro-email` valida usuario ativo e acesso ao cadastro com JWT/RLS. Consulta a situacao
+  das entregas e recebe o destinatario confirmado apenas para este envio. O preenchimento
+  inicial usa o ultimo destinatario registrado ou um contato de e-mail existente; permite
+  corrigir ou informar um endereco quando nao houver nenhum. Nao altera contatos nem ERP.
+- Anexo opcional por decisao explicita: **sem anexos**, **documentos disponiveis** ou
+  **anexar contrato** (PDF/JPG/PNG; ate 5 MB por arquivo, 15 MB no total). Copias de entregas
+  liberadas podem ser reutilizadas; snapshots `awaiting_erp`/`skipped` nao sao usados como
+  documento confirmado. Se o arquivo escolhido falhar, o erro fica visivel: nunca se retira
+  o anexo silenciosamente. O usuario pode escolher sem anexos ou anexar o contrato novamente.
+- O template sem documentos nao anuncia anexos inexistentes. Arquivos novos passam pela
+  mesma validacao, copia com hash e worker canonicos; nao ha upload de contrato para o ERP.
+- `queue_cadastro_email` (service_role) cria uma entrega `pending` com `cadastro_id` e chave
+  `cadastro-email:<cadastro>:<requestId>`. Cada clique deliberado de reenvio confirmado gera
+  uma nova solicitacao, independentemente de o anterior estar enviado, pendente ou falho.
+  Retransmitir a mesma intencao usa a mesma chave; ela nao pode mudar destinatario, anexos
+  ou operador. O job anterior nunca e resetado, alterado nem excluido.
+- A janela mostra historico, destinatario, horario, situacao e erro, com atualizacao manual.
+  Enfileirado nao significa entregue: o worker existente realiza SMTP, lease e retry. Falha
+  permanente exige corrigir o endereco/configuracao e solicitar novo envio. Nao ha garantia
+  de entrega a endereco inexistente nem de exatamente uma entrega por SMTP.
+- Publicacao exige migrations de tentativas e `20261211120000_cadastro_email_delivery.sql`,
+  Edge Functions `erp-novo-usuario2`, `erp-novo-dependente`, `cadastro-email` e
+  `process-contract-deliveries`, Web e nova versao Android. Nenhuma regra nova no shared/host iOS.
 
 ### Desenvolvimento local
 

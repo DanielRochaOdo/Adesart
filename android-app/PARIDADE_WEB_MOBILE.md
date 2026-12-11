@@ -141,7 +141,7 @@ Web e Android permitem e-mail opcional do titular em nova adesao e inclusao; iOS
 Ambos os fluxos sempre exibem a modal, com o e-mail principal quando informado, permitindo corrigir e confirmar antes de concluir.
 Nova adesao nunca seleciona o primeiro contato no lugar do principal. Inclusao usa o endereco do titular informado no formulario.
 Marcar um telefone como principal preserva o e-mail principal nos dois clientes. No Web (tambem usado pelo iOS), carregar os contatos do cadastro e receber uma consulta de CEP nao pode apagar a selecao atual do e-mail.
-Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. Clientes com e-mail preenchido sem confirmacao sao bloqueados com orientacao de atualizacao. O backend prepara
+Web, Android e o Web canonico do iOS enviam `titularEmail` e `titularEmailConfirmed: true` ao backend, sem encaminha-los ao payload ERP. E-mail sem confirmacao nao e enviado; a falha de preparacao e informada sem bloquear a adesao. O backend prepara
 uma unica entrega por operacao e libera o envio somente ao persistir confirmacao ERP.
 Aceite digital removido dos dois fluxos internos: enviam os documentos anexados pelo vendedor. Inclusao envia `emailDocuments` com os arquivos da operacao; nova adesao usa o arquivo persistido. Backend copia e verifica os arquivos antes do ERP para sobreviver a limpeza temporaria. E-mail interno omite o tutorial 04 de cartao de credito; Link publico inalterado.
 `welcomeDelivery` distingue fila/erro de entrega
@@ -149,3 +149,33 @@ sem transformar uma adesao concluida em falha de cadastro. Shared/iOS nao possue
 geracao de PDF nem regras locais de cobertura. Contrato detalhado em `contracts/business-rules/cadastro.md`.
 
 E-mail vazio e permitido em nova adesao e inclusao: Web, Android e iOS exigem a escolha explicita de Concluir sem e-mail na modal e concluem sem envio. A resposta canonica `welcomeDelivery.status=skipped` representa dispensa, nao falha. O endereco preenchido continua exigindo validade e confirmacao.
+
+Em Cadastradas, Web/iOS e Android usam `cadastro-email` para consultar o historico e
+solicitar envio ou reenvio, inclusive apos sucesso. Destinatario editavel e anexo
+opcional (documento disponivel, novo contrato ou sem anexos), usados somente no
+e-mail. A autorizacao vem do JWT/RLS e a fila da RPC canonica; nenhum PATCH de cadastro
+ou POST ERP faz parte dessa acao. Falha de e-mail na conclusao gera aviso para envio
+posterior nessa aba. O controle de tentativas ERP permanece independente.
+
+## Tentativas de conclusao e conflito de e-mail
+
+Web e Android exibem a decisao estruturada e o UUID da tentativa retornados pelo
+backend. Os casos `contracts/business-rules/completion-error.cases.json` sao
+compartilhados pelos testes de apresentacao. HTTP 409 nao dispara retry nem rollback
+local de status. Timeout de ERP e resultado desconhecido exigem verificacao canonica.
+O Web consulta somente o mesmo cadastro apos perda da resposta, como o Android.
+iOS recebe as mesmas regras pelo Web remoto; shared e host iOS nao decidem retries.
+O controle, a revisao dos snapshots e a protecao contra concorrencia estao nas RPCs
+e Edge Functions canonicas. Consulte `docs/CONTROLE_TENTATIVAS_CONCLUSAO.md`.
+
+## Configuracoes Gerais: leitura obrigatoria
+
+Web, Android e iOS usam `cadastro_config.id=1` validado, sem defaults permissivos.
+O formulario so permite operacoes com configuracao valida; erros permitem tentar
+novamente e preservam rascunhos/anexos. O Android atualiza ao retomar e a cada 30s
+em primeiro plano no modulo, com leituras/escritas serializadas. Os links publicos
+revalidam a mesma configuracao e renovam o catalogo quando planos ocultos mudam.
+Lemmit envia contexto explicito; flags, anexos, situacoes, planos validos e situacoes
+de empresa seguem o [contrato canonico](../contracts/business-rules/cadastro.md).
+A distribuicao exige Web + Edge Functions e nova versao Android; o shell iOS recebe
+o Web remoto sem alterar suas regras nativas. Nao ha migration nesta correcao.

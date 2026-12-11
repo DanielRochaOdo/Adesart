@@ -1,5 +1,7 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
+import { parseCadastroConfig, type CadastroConfig } from '../../supabase/functions/_shared/cadastro-config';
+export type { CadastroConfig } from '../../supabase/functions/_shared/cadastro-config';
 
 export interface PlanoMap {
   id: string;
@@ -21,28 +23,16 @@ export interface ParentescoMap {
   updated_at: string;
 }
 
-export interface CadastroConfig {
-  id: number;
-  ativar_lemmit: boolean;
-  situacoes_que_barram: number[];
-  planos_validos: number[];
-  planos_ocultos: string[];
-  codigos_empresa_invalidos: string[];
-  exigir_arquivo: boolean;
-  lemmit_dependente: boolean;
-  lemmit_inclusao_dependente: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
 interface ConfigCadastroContextData {
   planos: PlanoMap[];
   parentescos: ParentescoMap[];
   config: CadastroConfig | null;
   loading: boolean;
+  configLoading: boolean;
+  configError: string | null;
   loadPlanos: () => Promise<void>;
   loadParentescos: () => Promise<void>;
-  loadConfig: () => Promise<CadastroConfig | null>;
+  loadConfig: (revalidate?: boolean) => Promise<CadastroConfig>;
   createPlano: (plano: Omit<PlanoMap, 'id' | 'created_at' | 'updated_at'>) => Promise<PlanoMap>;
   updatePlano: (id: string, plano: Partial<PlanoMap>) => Promise<void>;
   deletePlano: (id: string) => Promise<void>;
@@ -59,6 +49,11 @@ export function ConfigCadastroProvider({ children }: { children: ReactNode }) {
   const [parentescos, setParentescos] = useState<ParentescoMap[]>([]);
   const [config, setConfig] = useState<CadastroConfig | null>(null);
   const [loading, setLoading] = useState(false);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const configRequest = useRef<Promise<CadastroConfig> | null>(null);
+  const revalidateRequested = useRef(false);
+  const mounted = useRef(true);
 
   const loadPlanos = async () => {
     setLoading(true);
@@ -96,22 +91,43 @@ export function ConfigCadastroProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const loadConfig = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('cadastro_config')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
-
-      if (error) throw error;
-      setConfig(data);
-      return data;
-    } catch (error) {
-      console.error('Error loading config:', error);
-      throw error;
+  const loadConfig = useCallback((revalidate = false): Promise<CadastroConfig> => {
+    if (configRequest.current) {
+      // Um evento recebido durante a leitura exige nova consulta antes de publicar o snapshot.
+      if (revalidate) revalidateRequested.current = true;
+      return configRequest.current;
     }
-  };
+    setConfigLoading(true);
+    const request = (async () => {
+      try {
+        do {
+          revalidateRequested.current = false;
+          const { data, error } = await supabase.from('cadastro_config').select('*').eq('id', 1)
+            .abortSignal(AbortSignal.timeout(15000)).maybeSingle();
+          if (error) throw error;
+          const current = parseCadastroConfig(data);
+          if (revalidateRequested.current) continue;
+          if (mounted.current) {
+            setConfig(current);
+            setConfigError(null);
+          }
+          return current;
+        } while (true);
+      } catch (error) {
+        console.error('[CadastroConfig] Falha ao carregar configuração canônica id=1:', error);
+        if (mounted.current) {
+          setConfig(null);
+          setConfigError('Não foi possível carregar as configurações de cadastro. Tente novamente.');
+        }
+        throw error;
+      } finally {
+        configRequest.current = null;
+        if (mounted.current) setConfigLoading(false);
+      }
+    })();
+    configRequest.current = request;
+    return request;
+  }, []);
 
   const createPlano = async (plano: Omit<PlanoMap, 'id' | 'created_at' | 'updated_at'>) => {
     const { data, error } = await supabase
@@ -178,9 +194,12 @@ export function ConfigCadastroProvider({ children }: { children: ReactNode }) {
   };
 
   const updateConfig = async (updates: Partial<CadastroConfig>) => {
+    if (!config) throw new Error('Configuração indisponível. Atualize antes de salvar.');
+    const validated = parseCadastroConfig({ ...config, ...updates });
+    const normalizedUpdates = Object.fromEntries(Object.keys(updates).map(key => [key, validated[key as keyof CadastroConfig]]));
     const { data, error } = await supabase
       .from('cadastro_config')
-      .update(updates)
+      .update(normalizedUpdates)
       .eq('id', 1)
       .select()
       .single();
@@ -190,36 +209,50 @@ export function ConfigCadastroProvider({ children }: { children: ReactNode }) {
       throw error;
     }
 
-    if (data) {
-      setConfig(data as CadastroConfig);
-    }
+    parseCadastroConfig(data);
+    await loadConfig(true);
   };
 
   useEffect(() => {
+    mounted.current = true;
     loadPlanos();
     loadParentescos();
-    loadConfig();
+    // O estado de erro e o diagnóstico são publicados por loadConfig.
+    const refresh = () => { void loadConfig(true).catch(() => undefined); };
+    refresh();
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    const interval = window.setInterval(onVisible, 30000);
 
     const configSubscription = supabase
       .channel('cadastro_config_changes')
       .on(
         'postgres_changes',
         {
-          event: 'UPDATE',
+          event: '*',
           schema: 'public',
           table: 'cadastro_config',
           filter: 'id=eq.1'
         },
-        (payload) => {
-          setConfig(payload.new as CadastroConfig);
-        }
+        refresh,
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') refresh();
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.error('[CadastroConfig] Sincronização em tempo real indisponível:', status);
+          refresh();
+        }
+      });
 
     return () => {
+      mounted.current = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
       configSubscription.unsubscribe();
     };
-  }, []);
+  }, [loadConfig]);
 
   return (
     <ConfigCadastroContext.Provider
@@ -228,6 +261,8 @@ export function ConfigCadastroProvider({ children }: { children: ReactNode }) {
         parentescos,
         config,
         loading,
+        configLoading,
+        configError,
         loadPlanos,
         loadParentescos,
         loadConfig,

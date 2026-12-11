@@ -46,6 +46,8 @@ import br.com.vendamais.mobile.ui.components.VendaStatusChip
 import br.com.vendamais.mobile.ui.components.VendaStatusTone
 import br.com.vendamais.mobile.ui.components.WebCard
 import br.com.vendamais.mobile.ui.components.bringIntoViewOnFocus
+import kotlinx.coroutines.CancellationException
+import br.com.vendamais.mobile.data.models.parseCadastroCodesInput
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -85,14 +87,14 @@ fun SettingsScreen(state: AppUiState, viewModel: AppViewModel) {
             SettingsSection.GERAL -> {
                 val config = state.cadastroWorkspace.config
                 if (config == null) item { SettingsLoadingCard() } else {
-                    item { ConfigSwitchCard("Consulta Lemmit", "Consulta a Lemmit no fluxo de cadastro.", config.ativarLemmit) { v -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("ativar_lemmit", v) }) } } }
-                    item { ConfigSwitchCard("Exigir Envio de Arquivo", "Quando ativo, o envio exige documento anexado.", config.exigirArquivo) { v -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("exigir_arquivo", v) }) } } }
-                    item { ConfigSwitchCard("Lemmit no Dependente", "Preenchimento automatico no dependente do novo cadastro.", config.lemmitDependente) { v -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("lemmit_dependente", v) }) } } }
-                    item { ConfigSwitchCard("Lemmit Incluir Dep.", "Preenchimento automatico na inclusao de dependente.", config.lemmitInclusaoDependente) { v -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("lemmit_inclusao_dependente", v) }) } } }
-                    item { ConfigListEditorCard("Situacoes que Barram Cadastro", "Situações que bloqueiam o recadastro quando o plano do vínculo no ERP não está em Planos Válidos.", config.situacoesQueBarram.joinToString(", ")) { value -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("situacoes_que_barram", settingsIntJsonArray(value.split(',').mapNotNull { it.trim().toIntOrNull() })) }) } } }
-                    item { ConfigListEditorCard("Planos Validos", "Planos que permitem recadastro mesmo nas situações de bloqueio, incluindo ATIVO. Outro vínculo do mesmo CPF em situação e plano impeditivos mantém o bloqueio.", config.planosValidos.joinToString(", ")) { value -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("planos_validos", settingsIntJsonArray(value.split(',').mapNotNull { it.trim().toIntOrNull() })) }) } } }
-                    item { ConfigListEditorCard("Planos Ocultos", "Codigos que nao aparecem na selecao.", config.planosOcultos.joinToString(", ")) { value -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("planos_ocultos", settingsStringJsonArray(value.split(',').map { it.trim() }.filter { it.isNotBlank() })) }) } } }
-                    item { ConfigListEditorCard("Codigos de Empresa Invalidos", "Empresas invalidas para novos cadastros.", config.codigosEmpresaInvalidos.joinToString(", ")) { value -> scope.launch { viewModel.updateCadastroConfig(buildJsonObject { put("codigos_empresa_invalidos", settingsStringJsonArray(value.split(',').map { it.trim() }.filter { it.isNotBlank() })) }) } } }
+                    item { ConfigSwitchCard("Consulta Lemmit", "Consulta a Lemmit no fluxo de cadastro.", config.ativarLemmit) { v -> viewModel.updateCadastroConfig(buildJsonObject { put("ativar_lemmit", v) }) } }
+                    item { ConfigSwitchCard("Exigir Envio de Arquivo", "Quando ativo, o envio exige documento anexado.", config.exigirArquivo) { v -> viewModel.updateCadastroConfig(buildJsonObject { put("exigir_arquivo", v) }) } }
+                    item { ConfigSwitchCard("Lemmit no Dependente", "Preenchimento automatico no dependente do novo cadastro.", config.lemmitDependente) { v -> viewModel.updateCadastroConfig(buildJsonObject { put("lemmit_dependente", v) }) } }
+                    item { ConfigSwitchCard("Lemmit Incluir Dep.", "Preenchimento automatico na inclusao de dependente.", config.lemmitInclusaoDependente) { v -> viewModel.updateCadastroConfig(buildJsonObject { put("lemmit_inclusao_dependente", v) }) } }
+                    item { ConfigListEditorCard("Situacoes que Barram Cadastro", "Situações que bloqueiam o recadastro quando o plano do vínculo no ERP não está em Planos Válidos.", config.situacoesQueBarram.joinToString(", ")) { value -> viewModel.updateCadastroConfig(buildJsonObject { put("situacoes_que_barram", settingsIntJsonArray(parseCadastroCodesInput(value))) }) } }
+                    item { ConfigListEditorCard("Planos Validos", "Planos que permitem recadastro mesmo nas situações de bloqueio, incluindo ATIVO. Outro vínculo do mesmo CPF em situação e plano impeditivos mantém o bloqueio.", config.planosValidos.joinToString(", ")) { value -> viewModel.updateCadastroConfig(buildJsonObject { put("planos_validos", settingsIntJsonArray(parseCadastroCodesInput(value))) }) } }
+                    item { ConfigListEditorCard("Planos Ocultos", "Codigos que nao aparecem na selecao.", config.planosOcultos.joinToString(", ")) { value -> viewModel.updateCadastroConfig(buildJsonObject { put("planos_ocultos", settingsStringJsonArray(parseCadastroCodesInput(value).map(Int::toString))) }) } }
+                    item { ConfigListEditorCard("Codigos de Empresa Invalidos", "Empresas invalidas para novos cadastros.", config.codigosEmpresaInvalidos.joinToString(", ")) { value -> viewModel.updateCadastroConfig(buildJsonObject { put("codigos_empresa_invalidos", settingsStringJsonArray(parseCadastroCodesInput(value).map(Int::toString))) }) } }
                 }
             }
             SettingsSection.PLANOS -> item { PlanosEditor(state, viewModel, canModifyMappings, canDeleteMappings) }
@@ -538,10 +540,65 @@ private fun ApiLogsEditor(state: AppUiState, viewModel: AppViewModel) {
 }
 
 @Composable
-private fun ConfigSwitchCard(title: String, description: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) { WebCard { Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(modifier = Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Text(description, style = MaterialTheme.typography.bodySmall) }; Switch(checked, onCheckedChange) } } }
+private fun ConfigSwitchCard(title: String, description: String, checked: Boolean, onCheckedChange: suspend (Boolean) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    WebCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(description, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = checked, enabled = !saving, onCheckedChange = { value ->
+                    scope.launch {
+                        saving = true; error = null
+                        try { onCheckedChange(value) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Exception) { error = failure.message ?: "Falha ao salvar configuracao." }
+                        finally { saving = false }
+                    }
+                })
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
 
 @Composable
-private fun ConfigListEditorCard(title: String, description: String, value: String, onSave: (String) -> Unit) { var editing by remember { mutableStateOf(false) }; var text by remember(value) { mutableStateOf(value) }; WebCard { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Text(description, style = MaterialTheme.typography.bodySmall); if (editing) { OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus()); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { VendaButton(label = "Salvar", size = VendaButtonSize.SMALL, onClick = { onSave(text); editing = false }); VendaButton(label = "Cancelar", size = VendaButtonSize.SMALL, style = VendaButtonStyle.TERTIARY, onClick = { editing = false }) } } else { Text(value.ifBlank { "Nao configurado" }); TextButton(onClick = { editing = true }) { Text("Editar") } } } } }
+private fun ConfigListEditorCard(title: String, description: String, value: String, onSave: suspend (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(value) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    WebCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.bodySmall)
+            if (editing) {
+                OutlinedTextField(text, { text = it }, enabled = !saving, modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = !saving, onClick = {
+                        scope.launch {
+                            saving = true; error = null
+                            try { onSave(text); editing = false }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) { error = failure.message ?: "Falha ao salvar configuracao." }
+                            finally { saving = false }
+                        }
+                    }) { Text(if (saving) "Salvando..." else "Salvar") }
+                    TextButton(enabled = !saving, onClick = { editing = false; error = null }) { Text("Cancelar") }
+                }
+            } else {
+                Text(value.ifBlank { "Nenhum codigo" })
+                TextButton(onClick = { text = value; editing = true }) { Text("Editar") }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
 
 private fun formatLogDate(value: String): String = runCatching { java.time.OffsetDateTime.parse(value).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) }.getOrDefault(value)
 

@@ -258,7 +258,7 @@ export function NovoCadastroCard({ onSuccess }: NovoCadastroCardProps) {
       }
 
       const configAtual = await loadConfig();
-      const lemitAtivo = configAtual?.ativar_lemmit ?? true;
+      const lemitAtivo = configAtual.ativar_lemmit;
 
       let cadastroData: any = {
         nome: '',

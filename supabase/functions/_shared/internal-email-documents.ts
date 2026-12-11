@@ -4,9 +4,11 @@ import { sha256 } from './public-flow.ts';
 export type UploadedEmailDocument = { path: string; name: string };
 export type EmailDocument = { storagePath: string; fileName: string; contentType: string; hash: string; size: number };
 
-export const requestStorageClient = (req: Request) => createClient(
+export const requestStorageClient = (req: Request, signal?: AbortSignal) => createClient(
   Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!,
-  { global: { headers: { Authorization: req.headers.get('Authorization') || '' } }, auth: { persistSession: false, autoRefreshToken: false } },
+  { global: { headers: { Authorization: req.headers.get('Authorization') || '' },
+    ...(signal ? { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal }) } : {}),
+  }, auth: { persistSession: false, autoRefreshToken: false } },
 );
 
 export async function snapshotEmailDocuments(service: any, source: any, operationKey: string, files: UploadedEmailDocument[]): Promise<EmailDocument[]> {

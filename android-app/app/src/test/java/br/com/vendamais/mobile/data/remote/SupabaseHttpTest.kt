@@ -22,6 +22,30 @@ class SupabaseHttpTest {
     private val json = Json
 
     @Test
+    fun `conflitos de conclusao preservam decisao e referencia sem reenviar`() = runTest {
+        val fixture = sequenceOf(
+            java.io.File("../contracts/business-rules/completion-error.cases.json"),
+            java.io.File("../../contracts/business-rules/completion-error.cases.json"),
+        ).first { it.isFile }
+        val scenarios = json.parseToJsonElement(fixture.readText()) as kotlinx.serialization.json.JsonArray
+        for (scenario in scenarios) {
+            val fields = scenario as kotlinx.serialization.json.JsonObject
+            val raw = kotlinx.serialization.json.JsonObject(fields + ("completionAttemptId" to kotlinx.serialization.json.JsonPrimitive("attempt-test"))).toString()
+            var requests = 0
+            val engine = MockEngine { requests++; respond(raw, HttpStatusCode.Conflict, headersOf("sb-request-id", "request-test")) }
+            HttpClient(engine).use { client ->
+                val error = runCatching { client.safePost<String>(url, json) }.exceptionOrNull() as SupabaseHttpException
+                assertThat(error.backendCode).isEqualTo((fields["code"] as kotlinx.serialization.json.JsonPrimitive).content)
+                assertThat(error.backendMessage).isEqualTo((fields["error"] as kotlinx.serialization.json.JsonPrimitive).content)
+                assertThat(error.completionAttemptId).isEqualTo("attempt-test")
+                assertThat(error.message).contains("tentativa=attempt-test")
+                assertThat(error.requestId).isEqualTo("request-test")
+                assertThat(requests).isEqualTo(1)
+            }
+        }
+    }
+
+    @Test
     fun `helpers enviam verbo filtro e corpo corretos uma unica vez`() = runTest {
         val methods = mutableListOf<HttpMethod>()
         val payload = buildJsonObject { put("nome", "Nome atualizado") }

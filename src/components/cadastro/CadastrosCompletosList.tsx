@@ -1,5 +1,6 @@
 import { useCadastroPage, firstCadastroMonthDay, readCadastroDetail } from '../../hooks/useCadastroPage';
 import { CadastroPageControls } from './CadastroPageControls';
+import { CadastroEmailButton } from './CadastroEmailButton';
 import { CheckCircle2, Eye, Building2, Search, X, Filter, User } from 'lucide-react';
 import { useState, useMemo, useEffect } from 'react';
 import { Cadastro } from '../../hooks/useCadastros';
@@ -364,6 +365,7 @@ export function CadastrosCompletosList({ revision = 0 }: CadastrosCompletosListP
                               {cadastro.cpf ? formatCPF(cadastro.cpf) : 'CPF não informado'}
                             </p>
                           </div>
+                          <CadastroEmailButton cadastroId={cadastro.id} />
                           <button
                             onClick={() => void openDetail(cadastro, setViewDetails)}
                             className="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors flex-shrink-0 ml-2"

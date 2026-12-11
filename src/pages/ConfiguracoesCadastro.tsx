@@ -1,5 +1,6 @@
 import { Settings } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { CadastroConfigGate } from '../components/cadastro/CadastroConfigGate';
 import { GeralConfigCard } from '../components/config/GeralConfigCard';
 import { PlanosMapTable } from '../components/config/PlanosMapTable';
 import { ParentescoMapTable } from '../components/config/ParentescoMapTable';
@@ -82,7 +83,7 @@ export function ConfiguracoesCadastro() {
           </div>
 
           <div className="p-3 sm:p-5 md:p-6">
-            {activeTab === 'geral' && <GeralConfigCard />}
+            {activeTab === 'geral' && <CadastroConfigGate><GeralConfigCard /></CadastroConfigGate>}
             {activeTab === 'planos' && <PlanosMapTable />}
             {activeTab === 'parentesco' && <ParentescoMapTable />}
             {activeTab === 'status' && <StatusAdesoesTable />}

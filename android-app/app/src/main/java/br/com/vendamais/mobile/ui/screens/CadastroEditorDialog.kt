@@ -280,9 +280,10 @@ fun CadastroEditorDialog(
         state.planosMap,
         state.cadastroWorkspace.config?.planosOcultos,
     ) {
-        extractPlanosFromCadastro(
+        val config = state.cadastroWorkspace.config
+        if (config == null) emptyList() else extractPlanosFromCadastro(
             cadastro = cadastro,
-            hiddenPlanos = state.cadastroWorkspace.config?.planosOcultos.orEmpty(),
+            hiddenPlanos = config.planosOcultos,
             planosMap = state.planosMap,
         )
     }
@@ -876,7 +877,7 @@ fun CadastroEditorDialog(
             repeat(LEMMIT_DEPENDENTE_MAX_ATTEMPTS) { attempt ->
                 val result = runCatching {
                     withTimeoutOrNull(LEMMIT_DEPENDENTE_TIMEOUT_MS) {
-                        viewModel.consultarCpfLemmit(cpfDigits)
+                        viewModel.consultarCpfLemmit(cpfDigits, "dependente")
                     } ?: throw IllegalStateException("Tempo limite da consulta Lemmit excedido.")
                 }
 

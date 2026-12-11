@@ -409,7 +409,7 @@ data class PublicCadastroLinkInfo(
     @SerialName("planosRaw")
     val planosRaw: JsonElement? = null,
     @SerialName("planosOcultos")
-    val planosOcultos: List<String> = emptyList(),
+    val planosOcultos: List<String>,
     val parentescos: List<PublicParentescoInfo> = emptyList(),
     @SerialName("vendedorCodigo")
     val vendedorCodigo: String? = null,

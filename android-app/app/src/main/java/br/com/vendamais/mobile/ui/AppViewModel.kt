@@ -91,6 +91,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -208,6 +210,8 @@ data class AppUiState(
     val dashboardLoading: Boolean = false,
     val dashboardError: String? = null,
     val dashboardRangeKey: String? = null,
+    val cadastroConfigLoading: Boolean = false,
+    val cadastroConfigError: String? = null,
     val cadastroSupportLoading: Boolean = false,
     val cadastroSupportLoaded: Boolean = false,
     val selectedCadastro: CadastroDetalhe? = null,
@@ -284,6 +288,8 @@ class AppViewModel(
 
     private var currentSession: SavedSession? = null
     private var inMemorySessionActive: Boolean = false
+    private val cadastroConfigMutex = Mutex()
+    private var cadastroConfigSyncJob: Job? = null
     private var cadastrosSyncJob: Job? = null
     private var cadastrosLoadJob: Job? = null
     private var cadastroDraftSaveJob: Job? = null
@@ -479,7 +485,12 @@ class AppViewModel(
     }
 
     fun selectEmpresa(empresa: EmpresaResumo) {
-        val invalidCodes = _uiState.value.cadastroWorkspace.config?.codigosEmpresaInvalidos.orEmpty()
+        val config = _uiState.value.cadastroWorkspace.config
+        if (config == null) {
+            _uiState.update { it.copy(errorMessage = "Configuracao indisponivel. Tente novamente.") }
+            return
+        }
+        val invalidCodes = config.codigosEmpresaInvalidos
         val situacaoCode = empresa.codigoSituacao?.toString()
         if (!situacaoCode.isNullOrBlank() && invalidCodes.contains(situacaoCode)) {
             resolveCadastroOverlay(
@@ -568,6 +579,8 @@ class AppViewModel(
     }
 
     fun logout() {
+        cadastroConfigSyncJob?.cancel()
+        cadastroConfigSyncJob = null
         stopCadastrosAutoSync()
         inMemorySessionActive = false
         currentSession = null
@@ -1231,7 +1244,12 @@ class AppViewModel(
             return
         }
 
-        val invalidCodes = workspace.config?.codigosEmpresaInvalidos.orEmpty()
+        val config = workspace.config
+        if (config == null) {
+            _uiState.update { it.copy(errorMessage = "Configuracao indisponivel. Tente novamente.") }
+            return
+        }
+        val invalidCodes = config.codigosEmpresaInvalidos
         val situacaoCode = empresa.codigoSituacao?.toString()
         if (!situacaoCode.isNullOrBlank() && invalidCodes.contains(situacaoCode)) {
             resolveCadastroOverlay(
@@ -1290,7 +1308,7 @@ class AppViewModel(
                         workflowRepository.createDraftFromCpf(
                             session = activeSession,
                             profile = profile,
-                            config = state.cadastroWorkspace.config,
+                            config = refreshCadastroConfig(activeSession),
                             input = CpfConsultInput(
                                 cpf = cpf,
                                 empresa = empresa,
@@ -1547,6 +1565,7 @@ class AppViewModel(
             _uiState.update { it.copy(detailLoading = true, errorMessage = null) }
             runCatching {
                 val activeSession = ensureFreshSession(session)
+                refreshCadastroConfig(activeSession)
                 Log.i("CadastroDraftTrace", "OPEN_START trace=$traceId id=$id")
                 Log.i("CadastroDraftTrace", "OPEN_FETCH_START trace=$traceId id=$id")
                 val detalhe = workflowRepository.fetchCadastroDetalhe(activeSession, id)
@@ -1561,6 +1580,7 @@ class AppViewModel(
                 _uiState.update {
                     it.copy(detailLoading = false, selectedCadastro = detalhe)
                 }
+                updateCadastrosSyncState()
                 Log.i("CadastroDraftTrace", "OPEN_SELECTED_SET trace=$traceId id=${detalhe.id}")
             }.onFailure { throwable ->
                 Log.e(logTag, "Falha ao carregar detalhe do cadastro", throwable)
@@ -1942,7 +1962,7 @@ class AppViewModel(
                 val detalheAtualizado = workflowRepository.sendCadastroToErp(
                     session = activeSession,
                     profile = profile,
-                    config = _uiState.value.cadastroWorkspace.config,
+                    config = refreshCadastroConfig(activeSession),
                     cadastroId = targetCadastroId,
                     cadastroPrefetched = cadastroComEmpresa,
                     enderecoHint = enderecoFromPayload,
@@ -2088,7 +2108,7 @@ class AppViewModel(
                 val detalheAtualizado = workflowRepository.sendCadastroToErp(
                     session = activeSession,
                     profile = profile,
-                    config = _uiState.value.cadastroWorkspace.config,
+                    config = refreshCadastroConfig(activeSession),
                     cadastroId = targetCadastroId,
                     cadastroPrefetched = cadastroComEmpresa,
                     enderecoHint = cadastroComEmpresa.endereco,
@@ -2514,6 +2534,8 @@ class AppViewModel(
         }
     }
 
+    suspend fun fetchPublicCadastroConfig(): CadastroConfig = workflowRepository.fetchPublicCadastroConfig()
+
     suspend fun resolvePublicCadastroLink(token: String, visitId: String): PublicCadastroLinkResolveResponse {
         return workflowRepository.resolvePublicCadastroLink(token, visitId)
     }
@@ -2738,14 +2760,45 @@ class AppViewModel(
         return updated
     }
 
-    suspend fun updateCadastroConfig(payload: JsonObject): CadastroConfig {
+    suspend fun updateCadastroConfig(payload: JsonObject): CadastroConfig = cadastroConfigMutex.withLock {
         val session = currentSession ?: throw IllegalStateException("Sessao nao encontrada.")
         val activeSession = ensureFreshSession(session)
-        val updated = repository.updateCadastroConfig(activeSession, payload)
+        val updated = repository.updateCadastroConfig(activeSession, payload).validated()
         _uiState.update {
-            it.copy(cadastroWorkspace = it.cadastroWorkspace.copy(config = updated))
+            it.copy(cadastroWorkspace = it.cadastroWorkspace.copy(config = updated), cadastroConfigError = null)
         }
-        return updated
+        updated
+    }
+
+    private suspend fun refreshCadastroConfig(session: SavedSession): CadastroConfig = cadastroConfigMutex.withLock {
+        _uiState.update { it.copy(cadastroConfigLoading = true) }
+        try {
+            val config = workflowRepository.fetchCadastroConfig(ensureFreshSession(session))
+            _uiState.update {
+                it.copy(cadastroWorkspace = it.cadastroWorkspace.copy(config = config), cadastroConfigError = null)
+            }
+            config
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.e(logTag, "Falha ao carregar cadastro_config id=1", error)
+            _uiState.update {
+                it.copy(cadastroWorkspace = it.cadastroWorkspace.copy(config = null),
+                    cadastroConfigError = "Nao foi possivel carregar as configuracoes de cadastro. Tente novamente.")
+            }
+            throw error
+        } finally {
+            _uiState.update { it.copy(cadastroConfigLoading = false) }
+        }
+    }
+
+    fun reloadCadastroConfig() {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            try { refreshCadastroConfig(session) }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { /* O erro ja foi registrado e publicado no estado. */ }
+        }
     }
 
     suspend fun createPlanoMap(payload: JsonObject): PlanoMap {
@@ -3356,6 +3409,16 @@ class AppViewModel(
         reloadCadastros(invalidate = true)
     }
 
+    suspend fun cadastroEmailContext(cadastroId: String): br.com.vendamais.mobile.data.models.CadastroEmailContext {
+        val session = currentSession ?: error("Sessão indisponível.")
+        return workflowRepository.cadastroEmailContext(ensureFreshSession(session), cadastroId)
+    }
+
+    suspend fun sendCadastroEmail(body: JsonObject): br.com.vendamais.mobile.data.models.CadastroEmailSendResult {
+        val session = currentSession ?: error("Sessão indisponível.")
+        return workflowRepository.sendCadastroEmail(ensureFreshSession(session), body)
+    }
+
     suspend fun uploadTempFile(
         fileName: String,
         mimeType: String,
@@ -3454,10 +3517,10 @@ class AppViewModel(
         return workflowRepository.fetchLemmitLimitInfo(activeSession, profile.id).firstOrNull()
     }
 
-    suspend fun consultarCpfLemmit(cpf: String): LemmitResponse {
+    suspend fun consultarCpfLemmit(cpf: String, contexto: String): LemmitResponse {
         val session = currentSession ?: throw IllegalStateException("Sessao nao encontrada.")
         val activeSession = ensureFreshSession(session)
-        return workflowRepository.consultarCpfLemmit(activeSession, cpf)
+        return workflowRepository.consultarCpfLemmit(activeSession, cpf, contexto)
     }
 
     suspend fun consultarEnderecoCep(cep: String): CadastroEndereco {
@@ -3884,6 +3947,23 @@ class AppViewModel(
     }
 
     private fun updateCadastrosSyncState() {
+        val configRequired = appVisible && currentSession != null && _uiState.value.isAuthenticated &&
+            (_uiState.value.activeTab in setOf(MainTab.CADASTROS, MainTab.SETTINGS) || _uiState.value.selectedCadastro != null)
+        if (configRequired && cadastroConfigSyncJob?.isActive != true) {
+            cadastroConfigSyncJob = viewModelScope.launch {
+                while (isActive) {
+                    val session = currentSession ?: break
+                    try { refreshCadastroConfig(session) }
+                    catch (error: CancellationException) { throw error }
+                    catch (_: Exception) { /* O erro ja foi registrado e publicado no estado. */ }
+                    delay(30_000L)
+                }
+            }
+        } else if (!configRequired) {
+            cadastroConfigSyncJob?.cancel()
+            cadastroConfigSyncJob = null
+        }
+
         val shouldSync =
             appVisible && currentSession != null &&
                 _uiState.value.isAuthenticated &&
@@ -3985,7 +4065,6 @@ class AppViewModel(
                             parentescosMap = support.parentescos,
                             statusAdesoes = support.statusAdesoes,
                             cadastroWorkspace = current.cadastroWorkspace.copy(
-                                config = support.config,
                                 selectedVendedorId = current.cadastroWorkspace.selectedVendedorId
                                     .takeIf { value -> support.vendedores.any { it.id == value } }
                                     ?: "",
@@ -4056,7 +4135,7 @@ class AppViewModel(
         val activeSession = ensureFreshSession(session)
 
         return coroutineScope {
-            val configDeferred = async { workflowRepository.fetchCadastroConfig(activeSession) }
+            val configDeferred = async { refreshCadastroConfig(activeSession) }
             val teamsDeferred = async {
                 if (profile.role == "GERENTE") repository.fetchTeamsAdmin(activeSession) else emptyList()
             }

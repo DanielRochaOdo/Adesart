@@ -616,7 +616,7 @@ fun InclusaoDependenteDialog(
             repeat(LEMMIT_MAX_ATTEMPTS) { attempt ->
                 val result = runCatching {
                     withTimeoutOrNull(LEMMIT_TIMEOUT_MS) {
-                        viewModel.consultarCpfLemmit(cpfDigits)
+                        viewModel.consultarCpfLemmit(cpfDigits, "inclusao_dependente")
                     } ?: throw IllegalStateException("Tempo limite da consulta Lemmit excedido.")
                 }
 
@@ -943,10 +943,11 @@ fun InclusaoDependenteDialog(
         state.planosMap,
         state.cadastroWorkspace.config?.planosOcultos,
     ) {
-        extractPlanosFromEmpresa(
+        val config = state.cadastroWorkspace.config
+        if (config == null) emptyList() else extractPlanosFromEmpresa(
             raw = empresaPlanosRaw ?: empresaRaw,
             planosMap = state.planosMap,
-            planosOcultos = state.cadastroWorkspace.config?.planosOcultos.orEmpty(),
+            planosOcultos = config.planosOcultos,
         )
     }
 
@@ -1177,7 +1178,12 @@ fun InclusaoDependenteDialog(
                                         viewModel.searchEmpresaDirect(item.codigoEmpresa.toString(), br.com.vendamais.mobile.data.models.EmpresaSearchType.CODIGO).firstOrNull()
                                     }.onSuccess { empresa ->
                                         if (empresa != null) {
-                                            val invalidCodes = state.cadastroWorkspace.config?.codigosEmpresaInvalidos.orEmpty()
+                                            val config = viewModel.uiState.value.cadastroWorkspace.config
+                                            if (config == null) {
+                                                localError = "Configuracao indisponivel. Tente novamente."
+                                                return@onSuccess
+                                            }
+                                            val invalidCodes = config.codigosEmpresaInvalidos
                                             val situacaoCode = empresa.codigoSituacao?.toString()
                                             if (!situacaoCode.isNullOrBlank() && invalidCodes.contains(situacaoCode)) {
                                                 empresaRaw = null

@@ -17,24 +17,37 @@ import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class CadastroConfig(
-    val id: Int = 1,
-    @SerialName("ativar_lemmit")
-    val ativarLemmit: Boolean = true,
-    @SerialName("situacoes_que_barram")
-    val situacoesQueBarram: List<Int> = emptyList(),
-    @SerialName("planos_validos")
-    val planosValidos: List<Int> = emptyList(),
-    @SerialName("planos_ocultos")
-    val planosOcultos: List<String> = emptyList(),
-    @SerialName("codigos_empresa_invalidos")
-    val codigosEmpresaInvalidos: List<String> = emptyList(),
-    @SerialName("exigir_arquivo")
-    val exigirArquivo: Boolean = false,
-    @SerialName("lemmit_dependente")
-    val lemmitDependente: Boolean = false,
-    @SerialName("lemmit_inclusao_dependente")
-    val lemmitInclusaoDependente: Boolean = false,
-)
+    val id: Int,
+    @SerialName("ativar_lemmit") val ativarLemmit: Boolean,
+    @SerialName("situacoes_que_barram") val situacoesQueBarram: List<Int>,
+    @SerialName("planos_validos") val planosValidos: List<Int>,
+    @SerialName("planos_ocultos") val planosOcultos: List<String>,
+    @SerialName("codigos_empresa_invalidos") val codigosEmpresaInvalidos: List<String>,
+    @SerialName("exigir_arquivo") val exigirArquivo: Boolean,
+    @SerialName("lemmit_dependente") val lemmitDependente: Boolean,
+    @SerialName("lemmit_inclusao_dependente") val lemmitInclusaoDependente: Boolean,
+) {
+    fun validated(): CadastroConfig {
+        require(id == 1 && situacoesQueBarram.all { it >= 0 } && planosValidos.all { it >= 0 }) {
+            "Configuracao de cadastro invalida. Revise Configuracoes > Geral."
+        }
+        return copy(
+            situacoesQueBarram = situacoesQueBarram.distinct(),
+            planosValidos = planosValidos.distinct(),
+            planosOcultos = planosOcultos.map(::parseCadastroCode).distinct().map(Int::toString),
+            codigosEmpresaInvalidos = codigosEmpresaInvalidos.map(::parseCadastroCode).distinct().map(Int::toString),
+        )
+    }
+}
+
+private fun parseCadastroCode(value: String): Int {
+    val trimmed = value.trim()
+    require(trimmed.matches(Regex("[0-9]+"))) { "Informe codigos inteiros separados por virgula." }
+    return requireNotNull(trimmed.toIntOrNull()) { "Codigo fora do intervalo permitido." }
+}
+
+fun parseCadastroCodesInput(value: String): List<Int> =
+    if (value.isBlank()) emptyList() else value.split(',').map(::parseCadastroCode).distinct()
 
 @Serializable
 data class PlanoMap(
