@@ -21,6 +21,10 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Local Supabase CLI cache and project link metadata
+/supabase/.temp/
+
 # Android local/config
 android-app/local.properties
 android-app/.gradle/
