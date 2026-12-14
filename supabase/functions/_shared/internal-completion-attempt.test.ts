@@ -1,4 +1,5 @@
 import { beginInternalCompletion, completionAttemptResponse, CompletionAttemptError } from './internal-completion-attempt.ts';
+import completionErrors from '../../../contracts/business-rules/completion-error.cases.json' with { type: 'json' };
 
 function assert(value: unknown, message = 'Assertion failed'): asserts value { if (!value) throw new Error(message); }
 
@@ -49,4 +50,26 @@ Deno.test('confirmed replay preserves the canonical response without another res
   const original = { success: true, data: { dados: { codigo: 42 } }, welcomeDelivery: { status: 'sent', queued: true } };
   const result = await beginInternalCompletion({ rpc() { return { data: { action: 'replay', response: original }, error: null }; } }, 'adesao:test', 'owner', { titularEmail: 'different@example.test' });
   assert(!result.attempt && result.replay?.data === original.data && result.replay?.reused === true);
+});
+
+Deno.test('legacy and uncertain diagnostics reach every client without changing the send decision', async () => {
+  for (const scenario of completionErrors.filter(item => 'previousError' in item)) {
+    const diagnostic = scenario as { code: string; error: string; previousError: string; completionJobId?: string; completionAttemptId?: string };
+    let calls = 0;
+    const db = { rpc() { calls++; return { data: {
+      code: diagnostic.code, previousError: diagnostic.previousError,
+      jobId: diagnostic.completionJobId, attemptId: diagnostic.completionAttemptId,
+    }, error: null }; } };
+    let failure: unknown;
+    try { await beginInternalCompletion(db, 'adesao:test', 'owner', {}); } catch (error) { failure = error; }
+    assert(failure instanceof CompletionAttemptError);
+    const response = completionAttemptResponse(failure)!;
+    const body = await response.json();
+    assert(response.status === 409 && calls === 1);
+    assert(body.error === diagnostic.error);
+    assert(body.previousError === diagnostic.previousError);
+    assert(body.completionJobId === diagnostic.completionJobId);
+    assert(body.completionAttemptId === diagnostic.completionAttemptId);
+    assert(body.erpCommitted === false);
+  }
 });

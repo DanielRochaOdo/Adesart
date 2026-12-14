@@ -85,6 +85,22 @@ Conflitos esperados retornam HTTP 409, mensagem em português, `code` e
 `COMPLETION_IN_PROGRESS`, `COMPLETION_RESULT_UNCERTAIN`, `COMPLETION_ERP_CONFIRMED`,
 `COMPLETION_LEGACY_REVIEW_REQUIRED`, `COMPLETION_OWNER_CONFLICT`.
 
+Desde `20261214133000_internal_completion_diagnostics.sql`, conflitos legados
+retornam também `completionJobId` e `previousError`, quando existe motivo registrado.
+A mensagem canônica inclui esse motivo e a referência do job, inclusive para versões
+dos clientes que ainda não conhecem o campo novo. Tentativas `uncertain` preservam
+na reabertura o erro da resposta ERP armazenada, em vez de exibir apenas o bloqueio.
+O diagnóstico não muda o estado da tentativa nem comprova ausência de criação.
+O motivo da fila prevalece sobre um erro posterior de pré-validação no cadastro;
+na ausência dele, o erro persistido do cadastro é exibido. Nenhum sucesso é inferido.
+
+O CEP do responsável financeiro deve conter oito dígitos. Web/iOS validam antes
+de avançar para o documento; Android já aplica a mesma exigência. O handler
+`erp-novo-usuario2` também valida antes de consultar/enviar ao ERP e retorna
+`CADASTRO_CEP_INVALID` (422). A preparação termina como `not_sent`, permitindo
+corrigir o endereço no mesmo cadastro. Uma confirmação já persistida continua
+sendo devolvida antes de validar um payload de repetição desatualizado.
+
 `changed_fields` registra nomes de campos divergentes (incluindo os do snapshot do
 e-mail), sem registrar seus valores nos logs. Falhas de persistência mantêm ambas
 as causas no diagnóstico e mantêm o bloqueio fechado. O cliente não faz PATCH de

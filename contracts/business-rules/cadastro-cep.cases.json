@@ -1,0 +1,9 @@
+[
+  {"cep": "6011014", "valid": false},
+  {"cep": "60110140", "valid": true},
+  {"cep": "60.110-140", "valid": true},
+  {"cep": "01001000", "valid": true},
+  {"cep": "", "valid": false},
+  {"cep": "601101400", "valid": false},
+  {"cep": null, "valid": false}
+]

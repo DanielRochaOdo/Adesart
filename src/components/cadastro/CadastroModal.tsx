@@ -27,6 +27,7 @@ import { compressFileForErp } from '../../utils/compressErpFile';
 import { clearDraft, loadDraft, saveBeforeFilePicker, saveDraft } from '../../utils/draftStorage';
 import { refreshLinkPendingReadiness } from '../../lib/linkPending';
 import { cadastroSendResult } from '../../lib/cadastroSendResult';
+import { cadastroCepError } from '../../../supabase/functions/_shared/cadastro-address';
 
 interface CadastroModalProps {
   cadastro: Cadastro;
@@ -902,8 +903,9 @@ export function CadastroModal({ cadastro, onClose, onSuccess }: CadastroModalPro
       });
     }
 
-    if (!formData.endereco.cep) {
-      setError('Campo obrigatÃ³rio: CEP');
+    const cepError = cadastroCepError(formData.endereco.cep);
+    if (cepError) {
+      setError(cepError);
       return false;
     }
 

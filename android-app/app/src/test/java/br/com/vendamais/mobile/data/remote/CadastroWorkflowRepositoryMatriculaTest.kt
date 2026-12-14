@@ -3,10 +3,29 @@ package br.com.vendamais.mobile.data.remote
 import com.google.common.truth.Truth.assertThat
 import br.com.vendamais.mobile.data.models.CadastroEndereco
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.boolean
 import org.junit.Test
 import org.junit.Assert.assertThrows
 
 class CadastroWorkflowRepositoryMatriculaTest {
+
+    @Test
+    fun `CEP follows the same incident cases as Web iOS and backend`() {
+        val fixture = sequenceOf(
+            java.io.File("../contracts/business-rules/cadastro-cep.cases.json"),
+            java.io.File("../../contracts/business-rules/cadastro-cep.cases.json"),
+        ).first { it.isFile }
+        Json.parseToJsonElement(fixture.readText()).jsonArray.forEach { scenario ->
+            val fields = scenario.jsonObject
+            val cep = fields.getValue("cep").jsonPrimitive.contentOrNull.orEmpty()
+            val result = runCatching { validateEnderecoCepForErp(CadastroEndereco(cep = cep)) }
+            assertThat(result.isSuccess).isEqualTo(fields.getValue("valid").jsonPrimitive.boolean)
+        }
+    }
 
     @Test
     fun `reconcileNumeroMatriculaForSend should prefer recent matricula and request persistence when empresa exige`() {

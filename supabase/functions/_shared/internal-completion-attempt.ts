@@ -12,14 +12,25 @@ const messages: Record<string, string> = {
 };
 
 export class CompletionAttemptError extends Error {
-  constructor(public code: string, public attemptId?: string, public changedFields?: string[]) {
-    super(messages[code] || 'Não foi possível confirmar o controle desta operação. Informe a referência ao suporte.');
+  public jobId?: string;
+  public previousError?: string;
+
+  constructor(public code: string, public attemptId?: string, public changedFields?: string[], context?: { jobId?: string; previousError?: string }) {
+    const previousError = typeof context?.previousError === 'string'
+      ? context.previousError.trim().replace(/\s+/g, ' ').slice(0, 1000) : '';
+    const guidance = messages[code] || 'Não foi possível confirmar o controle desta operação. Informe a referência ao suporte.';
+    // Include the legacy reference in the canonical message as well: existing
+    // Web/Android/iOS releases already display it without requiring an update.
+    super(`${previousError ? `Motivo registrado na tentativa anterior: ${previousError}\n` : ''}${guidance}${context?.jobId && !attemptId ? ` Referência: ${context.jobId}.` : ''}`);
+    this.jobId = context?.jobId;
+    this.previousError = previousError || undefined;
   }
 }
 
 export function completionAttemptResponse(error: unknown): Response | null {
   if (!(error instanceof CompletionAttemptError)) return null;
   return jsonResponse({ error: error.message, code: error.code, completionAttemptId: error.attemptId,
+    completionJobId: error.jobId, previousError: error.previousError,
     changedFields: error.changedFields, erpCommitted: error.code === 'COMPLETION_ERP_CONFIRMED' }, 409);
 }
 
@@ -82,7 +93,14 @@ export async function beginInternalCompletion(db: any, key: string, owner: strin
   attempt?: InternalCompletionAttempt; replay?: Record<string, unknown>;
 }> {
   const result = await rpc(db, 'begin_internal_completion_attempt', { p_key: key, p_owner: owner, p_request: request });
-  if (result?.code) throw new CompletionAttemptError(result.code, result.attemptId, result.changedFields);
+  if (result?.code) {
+    console.warn('[internal-completion-attempt] blocked', {
+      code: result.code, attemptId: result.attemptId, jobId: result.jobId,
+    });
+    throw new CompletionAttemptError(result.code, result.attemptId, result.changedFields, {
+      jobId: result.jobId, previousError: result.previousError,
+    });
+  }
   if (result?.action === 'replay' && result.response?.success === true) {
     return { replay: { ...result.response, idempotent: true, reused: true } };
   }

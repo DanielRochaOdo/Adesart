@@ -168,6 +168,18 @@ iOS recebe as mesmas regras pelo Web remoto; shared e host iOS nao decidem retri
 O controle, a revisao dos snapshots e a protecao contra concorrencia estao nas RPCs
 e Edge Functions canonicas. Consulte `docs/CONTROLE_TENTATIVAS_CONCLUSAO.md`.
 
+Conflitos legados exibem o motivo anterior e a referencia do job na propria mensagem
+canonica; conflitos de resultado incerto conservam o retorno ERP ao reabrir a adesao.
+Nenhum cliente libera uma nova tentativa a partir desse texto. O backend protege
+inclusive versoes ja instaladas. Os casos adicionais de `completion-error.cases.json`
+sao consumidos pelo Web/iOS, Android e pelo teste da resposta da Edge Function.
+
+CEP com sete digitos nao pode chegar ao ERP. Web/iOS usam o validador puro canonico
+`cadastro-address.ts`; o Android ja valida oito digitos em `validateEnderecoCepForErp`.
+`cadastro-cep.cases.json` verifica essa paridade, incluindo mascara e zero inicial.
+O backend valida antes do POST e permite corrigir uma preparacao nao enviada.
+Shared mobile e host iOS continuam consumindo o Web remoto, sem regra adicional.
+
 ## Configuracoes Gerais: leitura obrigatoria
 
 Web, Android e iOS usam `cadastro_config.id=1` validado, sem defaults permissivos.

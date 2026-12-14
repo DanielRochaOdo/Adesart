@@ -13,7 +13,7 @@
     "test:cadastro-pagination": "node --test contracts/business-rules/cadastro-pagination.test.mjs",
     "dev:email-local": "vite --host 127.0.0.1 --mode email-local",
     "test:internal-completion-email": "node --test contracts/business-rules/internal-completion-email.test.mjs",
-    "test:internal-completion-attempts": "node --test contracts/business-rules/internal-completion-attempts.test.mjs src/lib/cadastroOperationError.test.mjs src/hooks/useCadastros.completion.test.mjs",
+    "test:internal-completion-attempts": "node --test contracts/business-rules/internal-completion-attempts.test.mjs contracts/business-rules/internal-completion-preflight.test.mjs src/lib/cadastroOperationError.test.mjs src/hooks/useCadastros.completion.test.mjs",
     "test:web-attachment-retry": "node --test src/utils/attachment*.test.mjs src/contexts/AuthContext.test.mjs",
     "test:attachment-transfer": "node --test src/utils/attachmentTransfer.test.mjs",
     "dev:simulation": "vite --config simulation/vite.config.ts"

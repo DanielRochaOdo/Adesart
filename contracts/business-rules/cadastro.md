@@ -214,6 +214,13 @@ Regras duplicadas nos clientes devem ser evitadas.
   texto de erro, CPF ativo ou tempo decorrido nao comprovam ausencia de criacao.
 - Web, Android e iOS apresentam a mensagem e referencia canonicas. Uma recusa HTTP
   nao autoriza o cliente a gravar `status=incompleto` ou substituir a resposta persistida.
+- Conflitos de uma tentativa anterior preservam o motivo registrado e a referencia.
+  Para legados sem tentativa, `completionJobId` identifica a fila e a mensagem ja
+  contem esse UUID; `previousError` e diagnostico, nunca autorizacao para reenvio.
+- CEP do responsavel financeiro exige oito digitos em Web, Android e iOS. O backend
+  repete essa validacao antes do POST ERP (`CADASTRO_CEP_INVALID`, HTTP 422), encerra
+  a preparacao como `not_sent` e permite corrigir o mesmo cadastro. Confirmacoes
+  anteriores continuam idempotentes, mesmo com um payload local desatualizado.
 - Procedimento, estados, publicacao coordenada e RPC de revisao administrativa:
   [Controle de tentativas](../../docs/CONTROLE_TENTATIVAS_CONCLUSAO.md).
 - `welcomeDelivery` informa `queued`, `jobId`, `status` ou `error`. Falha de e-mail nao desfaz

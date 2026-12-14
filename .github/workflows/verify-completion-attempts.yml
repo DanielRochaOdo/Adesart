@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'supabase/functions/_shared/internal-completion*'
+      - 'supabase/functions/_shared/cadastro-address.ts'
       - 'supabase/functions/_shared/internal-email-documents*'
       - 'supabase/functions/_shared/public-flow.ts'
       - 'supabase/functions/_shared/cadastro-email*'
@@ -24,6 +25,8 @@ on:
       - 'supabase/functions/erp-novo-dependente/**'
       - 'supabase/migrations/*internal_completion*'
       - 'contracts/business-rules/*completion*'
+      - 'contracts/business-rules/cadastro-cep.cases.json'
+      - 'src/components/cadastro/CadastroModal.tsx'
       - 'src/lib/cadastroOperationError*'
       - 'src/hooks/useCadastros.ts'
       - 'src/hooks/useCadastros.completion.test.mjs'

@@ -19,7 +19,7 @@ async function database() {
  channel text,status text CONSTRAINT contract_delivery_jobs_status_check CHECK(status IN ('pending','processing','retry','sent','failed')),
  last_error text,payload jsonb NOT NULL,attempts integer DEFAULT 0,next_attempt_at timestamptz,updated_at timestamptz,created_at timestamptz DEFAULT now());
  INSERT INTO cadastros VALUES ('${cadastro}','incompleto',null);`);
- for(const migration of ['20261204120000_internal_completion_email','20261204200000_optional_internal_completion_email','20261210190000_internal_completion_attempts','20261211120000_cadastro_email_delivery']) {
+ for(const migration of ['20261204120000_internal_completion_email','20261204200000_optional_internal_completion_email','20261210190000_internal_completion_attempts','20261211120000_cadastro_email_delivery','20261214133000_internal_completion_diagnostics']) {
   await db.exec(await readFile(new URL(`../../supabase/migrations/${migration}.sql`,import.meta.url),'utf8'));
  }
  return db;
@@ -238,5 +238,41 @@ test('persistence failures preserve ERP response and do not downgrade confirmed 
   const saved=await attempt(db,a.attemptId);
   assert.equal(saved.state,'erp_confirmed');assert.deepEqual(saved.response_body,response);
   assert.equal(saved.last_error,'canonical write failed');
+ }finally{await db.close();}
+});
+
+test('legacy conflict preserves the original ERP reason and job reference without authorizing a send',async()=>{
+ const db=await database();try{
+  const id=(await db.query('SELECT prepare_internal_completion_email($1,$2,$3) AS id',[key,owner,payload()])).rows[0].id;
+  const reason='Usuário já possui um pré-cadastro no sistema.';
+  await db.query('UPDATE contract_delivery_jobs SET last_error=$1 WHERE id=$2',[`ERP_NOT_CONFIRMED:${reason}`,id]);
+  // A later preflight failure must not hide the recorded ERP response.
+  await db.query('UPDATE cadastros SET erp_response=$1 WHERE id=$2',[{error:'Consulta ao ERP indisponível',code:'ERP_PREFLIGHT_UNAVAILABLE'},cadastro]);
+  assert.deepEqual(await begin(db),{code:'COMPLETION_LEGACY_REVIEW_REQUIRED',jobId:id,previousError:reason});
+  assert.equal((await db.query('SELECT count(*)::int AS total FROM internal_completion_attempts')).rows[0].total,0);
+  assert.equal((await job(db)).status,'awaiting_erp');
+  const conflict=(await db.query('SELECT begin_internal_completion_attempt($1,$2,$3) AS result',[key,'00000000-0000-4000-8000-000000000099',{}])).rows[0].result;
+  assert.deepEqual(conflict,{code:'COMPLETION_OWNER_CONFLICT'});
+ }finally{await db.close();}
+});
+
+test('legacy no-email decision preserves the cadastro error; unknown errors remain unknown',async()=>{
+ const db=await database();try{
+  const id=(await db.query('SELECT skip_internal_completion_email($1,$2) AS id',[key,owner])).rows[0].id;
+  assert.deepEqual(await begin(db),{code:'COMPLETION_LEGACY_REVIEW_REQUIRED',jobId:id,previousError:null});
+  await db.query('UPDATE cadastros SET erp_response=$1 WHERE id=$2',[{error:'Recusa registrada pelo ERP'},cadastro]);
+  assert.equal((await begin(db)).previousError,'Recusa registrada pelo ERP');
+  assert.equal((await job(db)).status,'skipped');
+ }finally{await db.close();}
+});
+
+test('uncertain attempts retain their original refusal on reopening, without interpreting it as rollback',async()=>{
+ const db=await database();try{
+  const a=await begin(db);await sending(db,a.attemptId);
+  const reason='CEP do endereço do responsável financeiro inválido.';
+  await outcome(db,a.attemptId,'uncertain',{error:reason,details:{codigo:3,dados:null}});
+  assert.deepEqual(await begin(db),{code:'COMPLETION_RESULT_UNCERTAIN',attemptId:a.attemptId,previousError:reason});
+  assert.equal((await attempt(db,a.attemptId)).state,'uncertain');
+  await assert.rejects(sending(db,a.attemptId),/ATTEMPT_EXPIRED/);
  }finally{await db.close();}
 });

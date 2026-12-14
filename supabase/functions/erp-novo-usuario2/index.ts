@@ -5,6 +5,7 @@ import { loadCadastroConfig, isHiddenCadastroPlan, validateCurrentCompany, evalu
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, createServiceClient, jsonResponse, requireInternalUser } from "../_shared/public-flow.ts";
 import { duplicateParticipantCpfResponse, findDuplicateParticipantCpf } from "../_shared/cpf-uniqueness.ts";
+import { cadastroCepError } from '../_shared/cadastro-address.ts';
 
 const extractMessage = (payload: any) => {
   for (const value of [
@@ -822,6 +823,10 @@ Deno.serve(async (req: Request) => {
       const started = await beginInternalCompletion(supabase, `adesao:${cadastroId}`, auth.user.id, requestBody);
       if (started.replay) return jsonResponse(started.replay);
       completionAttempt = started.attempt;
+      const cepError = cadastroCepError(requestBody?.dados?.responsavelFinanceiro?.endereco?.cep);
+      if (cepError) {
+        return jsonResponse({ error: cepError, code: 'CADASTRO_CEP_INVALID', field: 'dados.responsavelFinanceiro.endereco.cep' }, 422);
+      }
     }
 
     const rules = await loadCadastroConfig(supabase);
