@@ -2071,7 +2071,7 @@ export function ContinuarInclusaoDependenteModal({ cadastro, onClose, onSuccess 
           </div>
           )}
 
-          <div className="vm-glass-modal-bar sticky bottom-0 flex justify-between gap-3 border-t px-6 py-4">
+          <div className="vm-cadastro-actions vm-glass-modal-bar sticky bottom-0 flex justify-between gap-3 border-t px-6 py-4">
           <Button
             onClick={handleSalvarRascunho}
             variant="secondary"

@@ -3255,6 +3255,30 @@
   }
 }
 
+/* Barra do app iOS (68px) e 16px de distância até o painel de adesão. */
+body.vm-ios-shell-active .vm-cadastro-page > .vm-modal-overlay {
+  margin-block: 0;
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+body.vm-ios-shell-active .vm-cadastro-page > .vm-modal-overlay > .vm-glass-modal {
+  margin-block: 0;
+  max-height: 100%;
+}
+
+@media (max-width: 639px) {
+  body.vm-ios-shell-active .vm-cadastro-actions {
+    position: static;
+    padding-inline: 0;
+  }
+
+  body.vm-ios-shell-active .vm-cadastro-actions,
+  body.vm-ios-shell-active .vm-cadastro-actions > div {
+    flex-direction: column;
+  }
+}
+
 .vm-public-analysis-page {
   background: linear-gradient(180deg, #07111e 0%, #0a1725 55%, #07111e 100%);
   color: #f8fafc;

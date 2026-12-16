@@ -15,7 +15,7 @@ const fixture = (extra = {}) => ({ id: 1, ativar_lemmit: true, exigir_arquivo: f
   lemmit_dependente: false, lemmit_inclusao_dependente: false, situacoes_que_barram: [1, 4, 6],
   planos_validos: [3, 4, 11, 26], planos_ocultos: ['5'], codigos_empresa_invalidos: ['2'], ...extra });
 
-function harness() {
+function harness(gateProps = {}) {
   const requests = [], errors = [], events = new Map(), modules = new Map();
   let realtime, interval, renderer, state, mounts = 0;
   const eventTarget = { addEventListener: (name, callback) => events.set(name, callback), removeEventListener: name => events.delete(name) };
@@ -61,7 +61,7 @@ function harness() {
   }
   function Observer() {
     state = useConfigCadastro();
-    return React.createElement(CadastroConfigGate, null, React.createElement(Form));
+    return React.createElement(CadastroConfigGate, gateProps, React.createElement(Form));
   }
   return {
     requests, errors, events,
@@ -93,8 +93,35 @@ test('falha inicial bloqueia o formulario; tentativa seguinte exige configuracao
   } finally { await h.close(); }
 });
 
+test('revalidacao da modal preserva a digitacao do CPF do dependente', async () => {
+  const h = harness({ editingEnrollment: true }); await h.mount();
+  try {
+    const fieldset = () => h.tree.findByType('fieldset').props;
+    assert.equal(fieldset().disabled, true);
+    await h.settle();
+    await act(async () => h.tree.findAllByType('button').find(n => n.children.includes('Adicionar Dependente')).props.onClick());
+    const cpf = () => h.tree.find(n => n.type === 'input' && n.props.maxLength === 14 && n.props.inputMode === 'numeric');
+    const input = cpf();
+    const type = value => act(async () => cpf().props.onChange({ target: { value } }));
+    await type('12345678');
+    for (const refresh of [h.interval, h.realtime, h.events.get('focus'), h.events.get('visibilitychange')]) {
+      await act(async () => refresh());
+      assert.equal(fieldset()['aria-busy'], true);
+      assert.equal(fieldset().disabled, false);
+      assert.equal(fieldset().inert, undefined);
+      assert.equal(fieldset().hidden, false);
+      assert.equal(cpf().props.value, '123.456.78');
+      await type('123.456.789');
+      await h.settle();
+      assert.equal(cpf(), input);
+      assert.equal(cpf().props.value, '123.456.789');
+      await type('123.456.78');
+    }
+  } finally { await h.close(); }
+});
+
 test('falha ao atualizar remove regras antigas sem desmontar formulario nem perder anexo', async () => {
-  const h = harness(); await h.mount(); await h.settle();
+  const h = harness({ editingEnrollment: true }); await h.mount(); await h.settle();
   try {
     const photo = { name: 'foto.jpg' };
     const input = () => h.tree.findAllByType('input').find(n => n.props.type === 'file');
@@ -102,6 +129,8 @@ test('falha ao atualizar remove regras antigas sem desmontar formulario nem perd
     await act(async () => h.events.get('focus')());
     await h.respond(null, new Error('offline'));
     assert.equal(h.state.config, null); assert.equal(h.tree.findByType('fieldset').props.hidden, true);
+    assert.equal(h.tree.findByType('fieldset').props.disabled, true);
+    assert.equal(h.tree.findByType('fieldset').props.inert, '');
     await act(async () => h.interval()); await h.settle(fixture({ exigir_arquivo: true }));
     assert.equal(h.state.config.exigir_arquivo, true);
     assert.equal(input().props.retainedFile, photo); assert.equal(h.mounts, 1);
@@ -114,6 +143,7 @@ test('evento durante leitura exige consulta nova e nao publica resposta obsoleta
     await act(async () => { h.interval(); h.realtime(); });
     await h.respond(fixture({ planos_ocultos: [] }));
     assert.equal(h.state.configLoading, true);
+    assert.equal(h.tree.findByType('fieldset').props.disabled, true);
     assert.equal(h.state.config.planos_ocultos[0], '5');
     await h.respond(fixture({ planos_ocultos: ['5', '4'], lemmit_dependente: true }));
     assert.equal(h.state.config.lemmit_dependente, true);

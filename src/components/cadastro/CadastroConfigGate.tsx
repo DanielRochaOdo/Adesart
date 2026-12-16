@@ -1,13 +1,20 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useConfigCadastro } from '../../contexts/ConfigCadastroContext';
 
+interface CadastroConfigGateProps {
+  children: ReactNode;
+  editingEnrollment?: boolean;
+}
+
 /** Mantém o formulário montado para preservar rascunhos/anexos durante revalidações. */
-export function CadastroConfigGate({ children }: { children: ReactNode }) {
+export function CadastroConfigGate({ children, editingEnrollment = false }: CadastroConfigGateProps) {
   const { config, configLoading, configError, loadConfig } = useConfigCadastro();
   const [hasLoaded, setHasLoaded] = useState(false);
   useEffect(() => { if (config) setHasLoaded(true); }, [config]);
   useEffect(() => { void loadConfig().catch(() => undefined); }, [loadConfig]);
-  const blocked = !config || configLoading;
+  // Desativar o fieldset durante a revalidação tira o foco e fecha o teclado no iOS.
+  // O provedor invalida config em caso de falha, inclusive com a modal aberta.
+  const blocked = !config || (configLoading && !editingEnrollment);
   return (
     <>
       {blocked && (

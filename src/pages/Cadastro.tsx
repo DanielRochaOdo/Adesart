@@ -162,8 +162,8 @@ export function Cadastro() {
 
   return (
     <Layout>
-      <CadastroConfigGate>
-      <div className="min-w-0 w-full max-w-full space-y-3 overflow-x-clip sm:space-y-4 md:space-y-6">
+      <CadastroConfigGate editingEnrollment={selectedCadastro !== null || showInclusaoDependente}>
+      <div className="vm-cadastro-page min-w-0 w-full max-w-full space-y-3 overflow-x-clip sm:space-y-4 md:space-y-6">
         <header className="vm-cadastro-hero flex min-w-0 flex-col gap-4 rounded-3xl p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-start gap-4">
             <div className="vm-dashboard-icon hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 sm:flex">
