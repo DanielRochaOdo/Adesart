@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Baixar Venda+ Odontoart</title>
+  <meta name="description" content="Instale o Venda+ Odontoart pelo Google Play ou pela App Store.">
+  <link rel="icon" href="/venda-plus-logo.webp">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+      background: #eff7f3; color: #123b30; font: 1rem/1.5 system-ui, sans-serif;
+    }
+    main {
+      width: min(100%, 26rem); padding: clamp(20px, 6vw, 36px); text-align: center;
+      background: white; border: 1px solid #d7e8df; border-radius: 24px;
+      box-shadow: 0 14px 44px #12402e12;
+    }
+    h1 { margin: 12px 0 8px; font-size: 1.6rem; line-height: 1.25; }
+    p { margin: 0 0 24px; color: #425b53; }
+    a {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 15px 18px; border-radius: 14px; background: #eef7f2; color: #075942;
+      text-align: left; text-decoration: none;
+    }
+    a + a { margin-top: 12px; }
+    a:hover, a:focus-visible { background: #daf0e4; }
+    a:focus-visible { outline: 3px solid #08755a; outline-offset: 2px; }
+    a::after { content: "↗"; font-size: 1.4rem; }
+    strong { display: block; font-size: 1.125rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="/venda-plus-logo.webp" width="90" height="90" alt="">
+    <h1>Baixar Venda+ Odontoart</h1>
+    <p id="message">Escolha a loja do seu aparelho.</p>
+    <a id="android" href="https://play.google.com/store/apps/details?id=br.com.vendamais.mobile">
+      <span>Android<strong>Google Play</strong></span>
+    </a>
+    <a id="ios" href="https://apps.apple.com/br/app/venda-odontoart/id6819281548">
+      <span>iPhone e iPad<strong>App Store</strong></span>
+    </a>
+  </main>
+  <script>
+    const ua = navigator.userAgent;
+    // O Safari no iPad pode se identificar como um Mac ao solicitar o site para computador.
+    const iPadDesktop = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+    const android = /Android/i.test(ua) || navigator.userAgentData?.platform === 'Android';
+    const ios = /iPhone|iPad|iPod/i.test(ua) || iPadDesktop;
+    if (android || ios) {
+      const store = document.getElementById(android ? 'android' : 'ios');
+      document.getElementById('message').textContent =
+        'Abrindo a loja do seu aparelho. Se ela não abrir, toque na opção abaixo.';
+      window.location.replace(store.href);
+    }
+  </script>
+</body>
+</html>
