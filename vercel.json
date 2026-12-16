@@ -10,6 +10,10 @@
       "destination": "/baixar-vendamais.html"
     },
     {
+      "source": "/baixar/",
+      "destination": "/baixar-vendamais.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
